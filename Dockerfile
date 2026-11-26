@@ -1,11 +1,10 @@
 # Base image pinned by digest so a rebuild can't silently pick up a different
 # image. Bump the tag and digest together, by hand. Node 25+ no longer ships
-# Corepack, so moving past 24 also needs `npm i -g corepack` before the
-# `corepack enable` lines below.
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS builder
+# Corepack, so each stage installs it with npm before `corepack enable`.
+FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS builder
 WORKDIR /app
 
-RUN corepack enable && corepack prepare yarn@4.9.0 --activate
+RUN npm i -g corepack@0.36.0 && corepack enable && corepack prepare yarn@4.9.0 --activate
 
 COPY package.json yarn.lock .yarnrc.yml .yarn ./
 RUN yarn install --immutable
@@ -27,10 +26,10 @@ RUN DATABASE_URL=postgresql://build:build@127.0.0.1:1/build \
     sh -c 'node node_modules/prisma/build/index.js generate && yarn build'
 
 # ─── Runner ──────────────────────────────────────────────────────────────────
-FROM node:22-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402 AS runner
+FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS runner
 WORKDIR /app
 
-RUN corepack enable && corepack prepare yarn@4.9.0 --activate
+RUN npm i -g corepack@0.36.0 && corepack enable && corepack prepare yarn@4.9.0 --activate
 RUN apk add --no-cache libc6-compat wget
 
 ENV NODE_ENV=production
