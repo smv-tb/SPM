@@ -60,7 +60,7 @@ COPY --from=builder /app/.next/static /app/.next/static
 # Standalone bundles a traced node_modules from the build platform (Alpine x64
 # here, but @prisma/client ships native binaries that vary). Reinstall on the
 # runner so platform-specific native modules (Prisma, sharp, etc.) match.
-# Production dependencies only: devDependencies (xlsx, Playwright, Vitest…)
+# Production dependencies only: devDependencies (Playwright, Vitest…)
 # never ship to the server.
 RUN rm -rf /app/node_modules
 
