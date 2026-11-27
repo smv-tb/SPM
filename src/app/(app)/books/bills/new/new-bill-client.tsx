@@ -11,9 +11,10 @@ interface Props {
   suppliers: BillSupplier[];
   accounts: BillAccountOption[];
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
-export function NewBillClient({ suppliers, accounts, canApprove }: Props) {
+export function NewBillClient({ suppliers, accounts, canApprove, showVatCodes }: Props) {
   const router = useRouter();
 
   return (
@@ -44,6 +45,7 @@ export function NewBillClient({ suppliers, accounts, canApprove }: Props) {
                 suppliers={suppliers}
                 accounts={accounts}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 onSaved={(id) => router.push(`/books/bills/${id}`)}
                 onCancel={() => router.push("/books/bills")}
               />

@@ -10,6 +10,7 @@ import { clientFetch } from "@/lib/client-fetch";
 import { formatPence, fromPence, toPence } from "@/lib/money";
 import { calendarDateKey, ledgerDateKey, toLedgerDate } from "@/lib/accounting/dates";
 import { describePaymentTerms, dueDateFrom, lineAmountPence, toMilli } from "@/lib/accounting/sales";
+import { vatCodesFor } from "@/lib/accounting/vat-codes";
 import { Plus, Trash2 } from "lucide-react";
 
 export interface BillSupplier {
@@ -31,6 +32,7 @@ interface BillLineValue {
   accountId: string;
   quantity: string;
   unitPrice: string;
+  vatCode: string;
 }
 
 export interface ExistingBill {
@@ -40,7 +42,13 @@ export interface ExistingBill {
   issueDate: string;
   dueDate: string;
   notes: string | null;
-  lines: { description: string; accountId: string | null; quantity: string; unitPrice: number }[];
+  lines: {
+    description: string;
+    accountId: string | null;
+    quantity: string;
+    unitPrice: number;
+    vatCode?: string | null;
+  }[];
 }
 
 interface Props {
@@ -49,6 +57,8 @@ interface Props {
   bill?: ExistingBill | null;
   /** Approving posts to the ledger: Admin only. */
   canApprove: boolean;
+  /** The company is VAT registered: lines offer a VAT code. */
+  showVatCodes?: boolean;
   onSaved: (id: string) => void;
   onCancel: () => void;
 }
@@ -59,7 +69,15 @@ interface Problem {
   line?: number;
 }
 
-const emptyLine = (): BillLineValue => ({ description: "", accountId: "", quantity: "1", unitPrice: "" });
+const PURCHASE_VAT_CODES = vatCodesFor("purchases");
+
+const emptyLine = (): BillLineValue => ({
+  description: "",
+  accountId: "",
+  quantity: "1",
+  unitPrice: "",
+  vatCode: "",
+});
 
 /** Pence for the running total; unparseable text reads as zero until submit says so. */
 function safeAmount(line: BillLineValue): number {
@@ -78,7 +96,15 @@ function dueFrom(issueDate: string, terms: number): string {
   }
 }
 
-export function BillForm({ suppliers, accounts, bill, canApprove, onSaved, onCancel }: Props) {
+export function BillForm({
+  suppliers,
+  accounts,
+  bill,
+  canApprove,
+  showVatCodes = false,
+  onSaved,
+  onCancel,
+}: Props) {
   const [contactId, setContactId] = useState(bill?.contactId ?? "");
   const [reference, setReference] = useState(bill?.supplierReference ?? "");
   const [issueDate, setIssueDate] = useState(bill?.issueDate ?? calendarDateKey());
@@ -92,6 +118,7 @@ export function BillForm({ suppliers, accounts, bill, canApprove, onSaved, onCan
       accountId: l.accountId ?? "",
       quantity: l.quantity,
       unitPrice: fromPence(l.unitPrice),
+      vatCode: l.vatCode ?? "",
     })) ?? [emptyLine()]
   );
   const [busy, setBusy] = useState(false);
@@ -134,6 +161,8 @@ export function BillForm({ suppliers, accounts, bill, canApprove, onSaved, onCan
         accountId: line.accountId || null,
         quantity: line.quantity.trim() || "0",
         unitPrice: line.unitPrice.trim() || "0",
+        // Sent even when the picker is hidden, so editing never drops a code.
+        vatCode: line.vatCode || null,
       })),
       approve,
     };
@@ -296,6 +325,21 @@ export function BillForm({ suppliers, accounts, bill, canApprove, onSaved, onCan
               </div>
             </div>
 
+            {showVatCodes && (
+              <Select
+                aria-label={`VAT code for line ${index + 1}`}
+                value={line.vatCode}
+                onChange={(e) => update(index, { vatCode: e.target.value })}
+              >
+                <option value="">No VAT code</option>
+                {PURCHASE_VAT_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} — {c.label}
+                  </option>
+                ))}
+              </Select>
+            )}
+
             {problemFor(index).map((p) => (
               <p key={p.code} className="text-sm text-red-600">
                 {p.message}
@@ -320,7 +364,9 @@ export function BillForm({ suppliers, accounts, bill, canApprove, onSaved, onCan
             <span className="tabular-nums">{formatPence(total)}</span>
           </div>
           <p className="text-xs text-muted-foreground pt-1">
-            Enter the bill total as charged: the company is not VAT registered, so VAT is part of the cost.
+            {showVatCodes
+              ? "Enter the bill total as charged. VAT codes are recorded on each line; VAT amounts are not worked out yet."
+              : "Enter the bill total as charged: the company is not VAT registered, so VAT is part of the cost."}
           </p>
         </div>
       </div>

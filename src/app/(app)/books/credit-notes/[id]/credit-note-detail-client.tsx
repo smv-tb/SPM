@@ -42,6 +42,7 @@ interface Props {
   bankAccounts: BankAccountOption[];
   canEdit: boolean;
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
 export function CreditNoteDetailClient({
@@ -52,6 +53,7 @@ export function CreditNoteDetailClient({
   bankAccounts,
   canEdit,
   canApprove,
+  showVatCodes,
 }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -106,6 +108,7 @@ export function CreditNoteDetailClient({
                 customers={customers}
                 products={products}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 invoice={{
                   id: note.id,
                   contactId: note.contactId,

@@ -30,6 +30,7 @@ interface Props {
   bankAccounts: BankAccountOption[];
   canEdit: boolean;
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
 const STATUS_VARIANT: Record<string, "neutral" | "warning" | "success" | "danger"> = {
@@ -48,7 +49,7 @@ function describeRefusal(payload: { error?: string; problems?: { message: string
   return [payload.error ?? `Request failed (${status})`, ...problems].join(". ");
 }
 
-export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canEdit, canApprove }: Props) {
+export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canEdit, canApprove, showVatCodes }: Props) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
@@ -122,6 +123,7 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
                 suppliers={suppliers}
                 accounts={accounts}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 bill={{
                   id: bill.id,
                   contactId: bill.contactId,

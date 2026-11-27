@@ -10,6 +10,7 @@ import { sumPence, type Pence } from "@/lib/money";
 import { AccountingError, type RuleProblem } from "./errors";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
 import { lineAmountPence, type Milli } from "./sales";
+import { vatCodeProblem } from "./vat-codes";
 
 export const BILL_STATUSES = ["DRAFT", "APPROVED", "PART_PAID", "PAID", "VOID"] as const;
 
@@ -126,6 +127,8 @@ export function validateBill(
     if (mode === "approve" && !line.accountId) {
       problems.push({ code: "LINE_ACCOUNT", message: "Choose the account this line is booked to", line: at });
     }
+    const vat = vatCodeProblem(line.vatCode, "purchases");
+    if (vat) problems.push({ code: "LINE_VAT_CODE", message: vat, line: at });
   });
 
   if (mode === "approve") {

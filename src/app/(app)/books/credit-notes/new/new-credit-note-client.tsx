@@ -19,9 +19,10 @@ interface Props {
   creditFor: CreditedInvoice | null;
   initialLines?: ExistingInvoice["lines"];
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
-export function NewCreditNoteClient({ customers, products, creditFor, initialLines, canApprove }: Props) {
+export function NewCreditNoteClient({ customers, products, creditFor, initialLines, canApprove, showVatCodes }: Props) {
   const router = useRouter();
 
   return (
@@ -59,6 +60,7 @@ export function NewCreditNoteClient({ customers, products, creditFor, initialLin
                 creditFor={creditFor}
                 initialLines={initialLines}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 onSaved={(id) => router.push(`/books/credit-notes/${id}`)}
                 onCancel={() =>
                   router.push(creditFor ? `/books/invoices/${creditFor.id}` : "/books/credit-notes")

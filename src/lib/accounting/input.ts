@@ -5,6 +5,7 @@ import { AccountingError, type JournalProblem, type RuleProblem } from "./errors
 import type { JournalLineDraft } from "./journal";
 import type { InvoiceLineInput } from "./invoice";
 import { toMilli } from "./sales";
+import { normaliseVatCode } from "./vat-codes";
 
 /**
  * Converts submitted journal lines into the integer-pence drafts the posting
@@ -89,7 +90,7 @@ export function toInvoiceLines(lines: InvoiceLineRequest[]): InvoiceLineInput[] 
       unitPrice,
       productId: line.productId ?? null,
       incomeAccountId: line.incomeAccountId ?? null,
-      vatCode: line.vatCode ?? null,
+      vatCode: normaliseVatCode(line.vatCode),
     };
   });
 
@@ -130,7 +131,7 @@ export function toBillLines(lines: BillLineRequest[]): BillLineInput[] {
       quantity,
       unitPrice,
       accountId: line.accountId ?? null,
-      vatCode: line.vatCode ?? null,
+      vatCode: normaliseVatCode(line.vatCode),
     };
   });
 

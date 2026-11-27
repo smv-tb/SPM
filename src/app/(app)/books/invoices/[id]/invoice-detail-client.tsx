@@ -35,6 +35,7 @@ interface Props {
   products: InvoiceProduct[];
   canEdit: boolean;
   canApprove: boolean;
+  showVatCodes: boolean;
   /** Set while the payee details changed recently and fewer than three invoices have been approved since. */
   bankChangeNotice: BankChangeNotice | null;
 }
@@ -55,6 +56,7 @@ export function InvoiceDetailClient({
   products,
   canEdit,
   canApprove,
+  showVatCodes,
   bankChangeNotice,
 }: Props) {
   const router = useRouter();
@@ -106,6 +108,7 @@ export function InvoiceDetailClient({
                 customers={customers}
                 products={products}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 invoice={{
                   id: invoice.id,
                   contactId: invoice.contactId,

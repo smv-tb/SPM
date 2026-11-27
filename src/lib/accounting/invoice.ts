@@ -8,6 +8,7 @@
 import { sumPence, type Pence } from "@/lib/money";
 import { AccountingError } from "./errors";
 import { lineAmountPence, type Milli } from "./sales";
+import { vatCodeProblem } from "./vat-codes";
 
 export const INVOICE_STATUSES = [
   "DRAFT",
@@ -146,6 +147,8 @@ export function validateInvoice(
         line: at,
       });
     }
+    const vat = vatCodeProblem(line.vatCode, "sales");
+    if (vat) problems.push({ code: "LINE_VAT_CODE", message: vat, line: at });
   });
 
   if (mode === "approve") {
