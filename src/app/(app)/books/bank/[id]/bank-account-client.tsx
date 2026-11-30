@@ -13,7 +13,7 @@ import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
-import { CheckCircle2, FileUp, Upload, Wand2 } from "lucide-react";
+import { CheckCircle2, FileText, FileUp, Upload, Wand2 } from "lucide-react";
 
 interface Line {
   id: string;
@@ -93,6 +93,9 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
                 <Wand2 className="w-3.5 h-3.5" /> Reconcile
               </Button>
             )}
+            <Button variant="outline" size="sm" onClick={() => router.push(`/books/bank/${account.id}/report`)}>
+              <FileText className="w-3.5 h-3.5" /> Reconciliation report
+            </Button>
             {canImport && !account.isArchived && (
               <Button size="sm" onClick={() => router.push(`/books/bank/${account.id}/import`)}>
                 <Upload className="w-3.5 h-3.5" /> Import statement

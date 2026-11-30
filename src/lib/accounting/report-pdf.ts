@@ -48,6 +48,12 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
   pdf.setTitle(`${report.title} — ${report.company.legalName}`);
   pdf.setProducer("Smartvie PM");
 
+  // The standard fonts only hold Western European characters, and pdf-lib
+  // throws on any other: a statement line or a name must not break the report.
+  const drawable = new Set(regular.getCharacterSet());
+  const clean = (value: string) =>
+    [...value].map((c) => (drawable.has(c.codePointAt(0)!) ? c : /\s/.test(c) ? " " : "?")).join("");
+
   const COLUMN_WIDTH = columnWidth(report.columns.length);
   const dense = report.columns.length > 4;
   const right = A4.width - MARGIN;
@@ -58,7 +64,8 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
   let y = 0;
   let pageNumber = 0;
 
-  const text = (value: string, x: number, at: number, opts: { font?: PDFFont; size?: number; color?: ReturnType<typeof rgb>; align?: "right" } = {}) => {
+  const text = (raw: string, x: number, at: number, opts: { font?: PDFFont; size?: number; color?: ReturnType<typeof rgb>; align?: "right" } = {}) => {
+    const value = clean(raw);
     const font = opts.font ?? regular;
     const size = opts.size ?? 9;
     const width = font.widthOfTextAtSize(value, size);
@@ -105,7 +112,7 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
     const total = row.kind.endsWith("Total");
     const font = heading || total ? bold : regular;
     const size = dense ? 7.5 : row.kind === "section" || row.kind === "grandTotal" ? 10.5 : row.kind === "detail" ? 8.5 : 9;
-    const label = row.code ? `${row.code}  ${row.label}` : row.label;
+    const label = clean(row.code ? `${row.code}  ${row.label}` : row.label);
     const lines = wrapText(label, labelWidth - INDENT[row.kind], (l) => font.widthOfTextAtSize(l, size));
     const height = lines.length * (size + 3) + (row.kind === "section" ? 8 : total ? 6 : 2);
     if (y - height < MARGIN + 10) newPage();
@@ -134,7 +141,7 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
   if (report.note) {
     if (y < MARGIN + 40) newPage();
     y -= 8;
-    for (const l of wrapText(report.note, right - MARGIN, (s) => regular.widthOfTextAtSize(s, 8.5))) {
+    for (const l of wrapText(clean(report.note), right - MARGIN, (s) => regular.widthOfTextAtSize(s, 8.5))) {
       text(l, MARGIN, y, { size: 8.5, color: MUTED });
       y -= 12;
     }
