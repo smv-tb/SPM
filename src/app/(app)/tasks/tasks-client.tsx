@@ -2,7 +2,7 @@
 
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,12 @@ import {
   normaliseTaskMoney, taskAccessors, taskBudgetTotals, toTaskCsvRows,
 } from "./tasks-helpers";
 import { useSort, sortItems } from "@/hooks/use-sortable-data";
-import { Plus, Search, Download, ListChecks, ChevronDown, ChevronRight } from "lucide-react";
+import { TaskKanbanBoard } from "@/components/tasks/TaskKanbanBoard";
+import { BOARD_STATUS_LABEL, statusMovePatch, type BoardStatus } from "./board-helpers";
+import { Plus, Search, Download, ListChecks, ChevronDown, ChevronRight, List, LayoutGrid } from "lucide-react";
+
+const VIEW_STORAGE_KEY = "smartvie:tasks:view";
+type TasksView = "list" | "board";
 
 interface Props {
   initialTasks: any[];
@@ -56,6 +61,27 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
 
   const { sortKey, sortDir, toggleSort } = useSort("smartvie:sort:tasks");
 
+  // List or board, remembered per browser. Read after mount so the server
+  // render and the first client render agree.
+  const [view, setView] = useState<TasksView>("list");
+  const [savingId, setSavingId] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(VIEW_STORAGE_KEY);
+      if (stored === "list" || stored === "board") setView(stored);
+    } catch {
+      // storage disabled — the default view still works
+    }
+  }, []);
+  function changeView(v: TasksView) {
+    setView(v);
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, v);
+    } catch {
+      // storage disabled/full — the view still switches for this visit
+    }
+  }
+
   const toggleMilestone = (id: string) => {
     setCollapsedMilestones(prev => ({ ...prev, [id]: !prev[id] }));
   };
@@ -66,11 +92,13 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
     [tasks, search, filterStatus, filterMilestone, filterPriority, filterTag]
   );
 
-  // Group by milestone
-  const grouped = useMemo(
-    () => groupTasksByMilestone(sortItems(filtered, taskAccessors, sortKey, sortDir)),
+  const sorted = useMemo(
+    () => sortItems(filtered, taskAccessors, sortKey, sortDir),
     [filtered, sortKey, sortDir]
   );
+
+  // Group by milestone
+  const grouped = useMemo(() => groupTasksByMilestone(sorted), [sorted]);
 
   const totalTasks = filtered.length;
   const { est: totalEstBudget, spent: totalActualSpend, remaining: totalRemaining } = taskBudgetTotals(filtered);
@@ -112,6 +140,53 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
         setInlineError("Network error — please check your connection");
       }
       setUpdatingId(null);
+    }
+  }
+
+  /**
+   * A card dropped on another column. The card moves at once; if the save is
+   * refused it goes back and the banner says why. A 409 means someone else
+   * changed the task first, so the list is reloaded rather than guessed at.
+   */
+  async function handleBoardMove(task: any, to: BoardStatus) {
+    const patch = statusMovePatch(task, to);
+    if (!patch) return;
+    const before = { status: task.status, percentDone: task.percentDone };
+    const restore = () =>
+      setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, ...before } : t)));
+
+    setInlineError("");
+    setSavingId(task.id);
+    setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, status: patch.status, percentDone: patch.percentDone } : t)));
+
+    try {
+      const res = await clientFetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        restore();
+        // 409 is a stale card (changed by someone else) or an archived project.
+        // Don't look for a `code`: apiError only sends details outside
+        // production. Either way the board is out of date, so reload it.
+        if (res.status === 409) {
+          setInlineError(`${task.code} was not moved: ${data.error || "it changed since the board was loaded"}. The board has been refreshed.`);
+          handleSaved();
+        } else {
+          setInlineError(data.error || `Could not move ${task.code} to ${BOARD_STATUS_LABEL[to]}`);
+        }
+        return;
+      }
+      const updated = await res.json();
+      setTasks(prev => prev.map(t => (t.id === task.id ? { ...t, ...normaliseTaskMoney(updated) } : t)));
+      router.refresh();
+    } catch {
+      restore();
+      setInlineError("Network error — the task was not moved");
+    } finally {
+      setSavingId(null);
     }
   }
 
@@ -160,6 +235,24 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
 
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-lg border border-border p-0.5" role="group" aria-label="View">
+            <button
+              type="button"
+              aria-pressed={view === "list"}
+              onClick={() => changeView("list")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${view === "list" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              <List className="w-3.5 h-3.5" aria-hidden /> List
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === "board"}
+              onClick={() => changeView("board")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${view === "board" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" aria-hidden /> Board
+            </button>
+          </div>
           <div className="relative flex-1 min-w-[200px] max-w-sm">
             <label htmlFor="task-search" className="sr-only">Search tasks</label>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" aria-hidden />
@@ -228,7 +321,11 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
           />
         )}
 
-        {grouped.map((group) => (
+        {view === "board" && grouped.length > 0 && (
+          <TaskKanbanBoard tasks={sorted} savingId={savingId} onOpen={openEditor} onMove={handleBoardMove} />
+        )}
+
+        {view === "list" && grouped.map((group) => (
           <div key={group.id}>
             <button
               type="button"
