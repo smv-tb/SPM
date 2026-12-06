@@ -55,6 +55,7 @@ rsync -az \
   --exclude='/test-results' \
   --exclude='/.DS_Store' \
   --exclude='/data' \
+  --exclude='/prisma/checks' \
   --exclude='/scripts' \
   --exclude='/tests' \
   --exclude='/playwright.config.ts' \
