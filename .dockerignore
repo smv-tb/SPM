@@ -20,3 +20,5 @@ Dockerfile
 .dockerignore
 docker-compose.yml
 deploy
+# Throwaway-database checks: local only (git-ignored), never in the image.
+prisma/checks
