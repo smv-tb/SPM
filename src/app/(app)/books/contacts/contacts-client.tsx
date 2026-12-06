@@ -14,10 +14,18 @@ import { Select } from "@/components/ui/select-native";
 import { FormLabel } from "@/components/ui/form-label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { FilterBar, FilterMenu, FilterSearch, FilterToggle } from "@/components/ui/filter-bar";
 import { clientFetch } from "@/lib/client-fetch";
 import { describePaymentTerms } from "@/lib/accounting/sales";
 import { ContactPrivacyPanel } from "@/components/books/ContactPrivacyPanel";
 import { Plus, Users } from "lucide-react";
+
+// Customers and Suppliers include contacts that are both; "Both" means exactly both.
+const CONTACT_TYPE_OPTIONS = [
+  { value: "CUSTOMER", label: "Customers" },
+  { value: "SUPPLIER", label: "Suppliers" },
+  { value: "BOTH", label: "Both" },
+];
 
 export type ContactType = "CUSTOMER" | "SUPPLIER" | "BOTH";
 
@@ -152,32 +160,17 @@ export function ContactsClient({ contacts, canEdit, canDelete, canPrivacy }: Pro
       />
 
       <main className="flex-1 overflow-auto p-6 space-y-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <Input
-            className="max-w-xs"
-            placeholder="Search name or email"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+        <FilterBar aria-label="Filter contacts">
+          <FilterSearch label="Search contacts" placeholder="Name or email" value={search} onChange={setSearch} />
+          <FilterMenu
+            label="Type"
+            single
+            options={CONTACT_TYPE_OPTIONS}
+            selected={filter === "ALL" ? [] : [filter]}
+            onChange={(v) => setFilter((v[0] as ContactType | undefined) ?? "ALL")}
           />
-          <Select
-            className="w-48"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value as "ALL" | ContactType)}
-          >
-            <option value="ALL">Everyone</option>
-            <option value="CUSTOMER">Customers</option>
-            <option value="SUPPLIER">Suppliers</option>
-            <option value="BOTH">Both</option>
-          </Select>
-          <label className="flex items-center gap-2 text-sm text-muted-foreground">
-            <input
-              type="checkbox"
-              checked={showArchived}
-              onChange={(e) => setShowArchived(e.target.checked)}
-            />
-            Show archived
-          </label>
-        </div>
+          <FilterToggle label="Show archived" pressed={showArchived} onChange={setShowArchived} />
+        </FilterBar>
 
         <Card>
           <CardContent className="px-0 py-0">

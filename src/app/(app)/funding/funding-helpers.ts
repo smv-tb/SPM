@@ -1,6 +1,7 @@
 import { clientFetch } from "@/lib/client-fetch";
 import { isTrackedInPipeline } from "@/lib/funding";
 import type { Accessor } from "@/hooks/use-sortable-data";
+import { inFilter } from "@/lib/filter-options";
 
 /** Must not exceed FUNDING_MAX_PAGE_LIMIT — the API silently clamps above it. */
 export const FUNDING_PAGE_LIMIT = 500;
@@ -25,7 +26,6 @@ export const typeLabel: Record<string, string> = {
 export const ALL_FUNDING_TYPES = ["", "BOOTSTRAP", "GRANT", "INVESTMENT", "REVENUE", "OTHER"];
 export const ALL_SECTIONS = ["", "FOUNDER", "LIVE", "PIPELINE"];
 export const VERIFIED_OPTIONS = [
-  { value: "", label: "All" },
   { value: "true", label: "Verified" },
   { value: "false", label: "Unverified" },
 ];
@@ -50,26 +50,34 @@ export function formatFundingDate(d: string | null | undefined): string {
   return `${day}/${month}/${year}`;
 }
 
+/** Type and section accept any of several values (empty = any). */
 export interface FundingFilters {
   search: string;
-  type: string;
-  section: string;
+  type: string[];
+  section: string[];
+  /** "true", "false" or "" for either. */
   verified: string;
+}
+
+export const NO_FUNDING_FILTERS: FundingFilters = { search: "", type: [], section: [], verified: "" };
+
+export function hasFundingFilters(f: FundingFilters): boolean {
+  return !!f.search.trim() || f.type.length > 0 || f.section.length > 0 || !!f.verified;
 }
 
 /** Applies the toolbar filters; sorting is done separately by the caller. */
 export function filterFundingRecords(records: any[], f: FundingFilters): any[] {
   return records.filter(r => {
-    if (f.search) {
-      const q = f.search.toLowerCase();
+    if (f.search.trim()) {
+      const q = f.search.trim().toLowerCase();
       if (
         !r.fundName?.toLowerCase().includes(q) &&
         !r.source?.toLowerCase().includes(q) &&
         !r.type?.toLowerCase().includes(q)
       ) return false;
     }
-    if (f.type && r.type !== f.type) return false;
-    if (f.section && r.section !== f.section) return false;
+    if (!inFilter(f.type, r.type)) return false;
+    if (!inFilter(f.section, r.section)) return false;
     if (f.verified === "true" && !r.verified) return false;
     if (f.verified === "false" && r.verified) return false;
     return true;

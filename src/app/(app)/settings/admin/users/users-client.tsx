@@ -2,15 +2,15 @@
 
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { UserModal } from "@/components/modals/UserModal";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select-native";
+import { FilterBar, FilterMenu, FilterSearch } from "@/components/ui/filter-bar";
+import { countBy, enumOptions, inFilter } from "@/lib/filter-options";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, Users, ShieldAlert } from "lucide-react";
 import { clientFetch } from "@/lib/client-fetch";
@@ -55,16 +55,18 @@ export function UsersClient({ initialUsers }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<string>("");
+  const [roleFilter, setRoleFilter] = useState<string[]>([]);
+  const roleOptions = useMemo(
+    () => enumOptions(["ADMIN", "PM", "CONTRIBUTOR", "VIEWER"], countBy(users, u => u.role), r => (r === "PM" ? "PM" : r.charAt(0) + r.slice(1).toLowerCase())),
+    [users],
+  );
   const { sortKey, sortDir, toggleSort } = useSort("smartvie:sort:users");
 
   const filteredUsers = sortItems(
     users.filter((u) => {
-      const matchesSearch =
-        !search ||
-        u.name.toLowerCase().includes(search.toLowerCase()) ||
-        u.email.toLowerCase().includes(search.toLowerCase());
-      const matchesRole = !roleFilter || u.role === roleFilter;
+      const q = search.trim().toLowerCase();
+      const matchesSearch = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      const matchesRole = inFilter(roleFilter, u.role);
       return matchesSearch && matchesRole;
     }),
     userAccessors,
@@ -130,26 +132,11 @@ export function UsersClient({ initialUsers }: Props) {
       />
 
       <main className="flex-1 overflow-auto p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row justify-between gap-3">
-          <div className="flex gap-2 flex-1 max-w-xl">
-            <Input
-              placeholder="Search by name or email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="max-w-sm"
-            />
-            <Select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="w-40"
-            >
-              <option value="">All roles</option>
-              <option value="ADMIN">ADMIN</option>
-              <option value="PM">PM</option>
-              <option value="CONTRIBUTOR">CONTRIBUTOR</option>
-              <option value="VIEWER">VIEWER</option>
-            </Select>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <FilterBar aria-label="Filter users" className="flex-1">
+            <FilterSearch label="Search users" placeholder="Name or email" value={search} onChange={setSearch} />
+            <FilterMenu label="Role" options={roleOptions} selected={roleFilter} onChange={setRoleFilter} />
+          </FilterBar>
           <Button
             onClick={() => {
               setEditingUser(null);

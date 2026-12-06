@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   filterFundingRecords,
+  hasFundingFilters,
+  NO_FUNDING_FILTERS as none,
   splitFundingSections,
   fundingTotals,
   formatFundingDate,
 } from "../funding-helpers";
 
-const none = { search: "", type: "", section: "", verified: "" };
 const records = [
   { id: "1", section: "FOUNDER", fundName: "Seed", source: "Founder", type: "BOOTSTRAP", amount: 100, verified: true },
   { id: "2", section: "LIVE", fundName: "Innovate Grant", source: "UKRI", type: "GRANT", amount: 200, verified: false },
@@ -23,9 +24,20 @@ describe("filterFundingRecords", () => {
     expect(filterFundingRecords(records, { ...none, search: "invest" }).map(r => r.id)).toEqual(["3"]);
   });
   it("combines type, section and verified filters", () => {
-    expect(filterFundingRecords(records, { ...none, type: "GRANT", section: "LIVE" }).map(r => r.id)).toEqual(["2"]);
+    expect(filterFundingRecords(records, { ...none, type: ["GRANT"], section: ["LIVE"] }).map(r => r.id)).toEqual(["2"]);
     expect(filterFundingRecords(records, { ...none, verified: "true" }).map(r => r.id)).toEqual(["1"]);
     expect(filterFundingRecords(records, { ...none, verified: "false" })).toHaveLength(3);
+  });
+  it("accepts any of several types or sections", () => {
+    const both = filterFundingRecords(records, { ...none, section: ["LIVE", "PIPELINE"] });
+    expect(both.every(r => r.section === "LIVE" || r.section === "PIPELINE")).toBe(true);
+    expect(filterFundingRecords(records, { ...none, type: ["GRANT", "NOPE"] }).map(r => r.id))
+      .toEqual(filterFundingRecords(records, { ...none, type: ["GRANT"] }).map(r => r.id));
+  });
+  it("knows when any filter is set", () => {
+    expect(hasFundingFilters(none)).toBe(false);
+    expect(hasFundingFilters({ ...none, verified: "true" })).toBe(true);
+    expect(hasFundingFilters({ ...none, section: ["LIVE"] })).toBe(true);
   });
 });
 
