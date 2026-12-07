@@ -344,7 +344,10 @@ export const bankAccountUpdateSchema = z
 
 /** How to read a statement file; sent with an upload as a JSON form field. */
 export const importProfileSchema = z.object({
-  columns: z.record(
+  // Partial: a profile names only the columns it uses (the Lloyds layout has no
+  // single amount column, and profiles saved before cards have no `amount` key).
+  // In Zod 4 a plain z.record over an enum demands every key.
+  columns: z.partialRecord(
     z.enum(["date", "type", "sortCode", "accountNumber", "description", "debit", "credit", "amount", "balance"]),
     z.string().max(100).nullable()
   ),

@@ -3,9 +3,11 @@ import {
   accountCreateSchema,
   accountUpdateSchema,
   companySettingsSchema,
+  importProfileSchema,
   journalSchema,
   lockDateSchema,
 } from "@/schemas/books";
+import { CARD_PROFILE, LLOYDS_PROFILE } from "@/lib/accounting/statement-import";
 
 const account = "11111111-1111-4111-8111-111111111111";
 
@@ -79,5 +81,25 @@ describe("lockDateSchema", () => {
     expect(lockDateSchema.safeParse({ lockDate: "2026-03-31" }).success).toBe(true);
     expect(lockDateSchema.safeParse({ lockDate: null, reason: "Adjustment from accountant" }).success).toBe(true);
     expect(lockDateSchema.safeParse({ lockDate: "31-03-2026" }).success).toBe(false);
+  });
+});
+
+describe("importProfileSchema", () => {
+  // The import screen sends back the profile the preview returned; a bank
+  // account's profile names no `amount` column, so the commit was refused.
+  it("accepts the built-in profiles as the preview returns them", () => {
+    for (const profile of [LLOYDS_PROFILE, CARD_PROFILE]) {
+      expect(importProfileSchema.safeParse(JSON.parse(JSON.stringify(profile))).success).toBe(true);
+    }
+  });
+
+  it("accepts a profile saved before card statements, with no amount key", () => {
+    const columns = { date: "Date", description: "Details", debit: "Out", credit: "In", balance: "Balance" };
+    expect(importProfileSchema.safeParse({ columns, dateFormat: "DD/MM/YYYY", numberFormat: "UK" }).success).toBe(true);
+  });
+
+  it("still refuses a column it does not know", () => {
+    const columns = { date: "Date", reference: "Ref" };
+    expect(importProfileSchema.safeParse({ columns, dateFormat: "DD/MM/YYYY", numberFormat: "UK" }).success).toBe(false);
   });
 });
