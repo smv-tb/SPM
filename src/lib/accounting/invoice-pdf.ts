@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { SETTINGS_NUMBER_CONTEXT, openNumber } from "./bank-numbers";
 import { formatPence, type Pence } from "@/lib/money";
 import { describePaymentTerms } from "./sales";
+import { notionalVatPence, vatCode, vatTotalsByCode } from "./vat-codes";
 
 /**
  * The invoice as a PDF, laid out like the one the business sends today
@@ -64,7 +65,20 @@ export interface InvoicePdfLine {
   /** Exact decimal string, e.g. "0.5". */
   quantity: string;
   unitPrice: Pence;
+  /** Net. */
   amount: Pence;
+  vatCode?: string | null;
+  vatAmount?: Pence;
+}
+
+/** What the VAT column prints for a line: its rate, or how it is treated. */
+export function vatColumnLabel(code: string | null | undefined): string {
+  const known = code ? vatCode(code) : undefined;
+  if (!known) return "";
+  if (known.reverseCharge) return "RC";
+  if (known.code === "EX") return "Exempt";
+  if (known.code === "OS") return "—";
+  return `${known.rateBp / 100}%`;
 }
 
 export interface InvoicePdfInvoice {
@@ -85,6 +99,8 @@ export interface InvoicePdfInvoice {
   shipToAddress: string | null;
   taxId: string | null;
   subtotal: Pence;
+  /** VAT charged; total = subtotal + vatTotal. */
+  vatTotal?: Pence;
   total: Pence;
   /** Invoices: credit notes applied so far, and what that leaves owing. */
   credited?: Pence;
@@ -281,31 +297,34 @@ export async function renderInvoicePdf(
   }
 
   // ── Lines ─────────────────────────────────────────────────────────────────
+  // A VAT invoice shows each line's rate and its net amount; the column
+  // appears only once any line carries a code.
+  const showVat = invoice.lines.some((line) => line.vatCode);
+  const itemWidth = showVat ? 210 : 250;
   y -= 18;
-  const columns = {
-    item: MARGIN,
-    qty: MARGIN + 300,
-    price: MARGIN + 380,
-    amount: right,
-  };
+  const columns = showVat
+    ? { item: MARGIN, qty: MARGIN + 262, price: MARGIN + 342, vat: MARGIN + 392, amount: right }
+    : { item: MARGIN, qty: MARGIN + 300, price: MARGIN + 380, vat: 0, amount: right };
   text(ctx, "Item name & description", columns.item, y, { size: 8, bold: true, color: MUTED });
   text(ctx, "Qty.", columns.qty, y, { size: 8, bold: true, color: MUTED, align: "right" });
   text(ctx, "Unit price", columns.price, y, { size: 8, bold: true, color: MUTED, align: "right" });
-  text(ctx, "Amount", columns.amount, y, { size: 8, bold: true, color: MUTED, align: "right" });
+  if (showVat) text(ctx, "VAT", columns.vat, y, { size: 8, bold: true, color: MUTED, align: "right" });
+  text(ctx, showVat ? "Net amount" : "Amount", columns.amount, y, { size: 8, bold: true, color: MUTED, align: "right" });
   y -= 6;
   rule(ctx, y);
   y -= 14;
 
   for (const line of invoice.lines) {
     const title = [line.code, line.name].filter(Boolean).join(" ");
-    const titleEnd = block(ctx, title, columns.item, y, 250, { bold: true });
+    const titleEnd = block(ctx, title, columns.item, y, itemWidth, { bold: true });
     text(ctx, line.quantity, columns.qty, y, { align: "right" });
     text(ctx, `${formatPence(line.unitPrice)} /${line.unit}`, columns.price, y, { align: "right" });
+    if (showVat) text(ctx, vatColumnLabel(line.vatCode), columns.vat, y, { align: "right" });
     text(ctx, formatPence(line.amount), columns.amount, y, { align: "right" });
 
     let cursor = titleEnd;
     if (line.description) {
-      cursor = block(ctx, line.description, columns.item, cursor, 250, { color: MUTED, size: 8.5 });
+      cursor = block(ctx, line.description, columns.item, cursor, itemWidth, { color: MUTED, size: 8.5 });
     }
     y = cursor - 6;
     rule(ctx, y + 8);
@@ -313,21 +332,45 @@ export async function renderInvoicePdf(
 
   // ── Totals ────────────────────────────────────────────────────────────────
   y -= 10;
-  text(ctx, "Subtotal", columns.price, y, { align: "right", color: MUTED });
+  const labelX = MARGIN + 380;
+  text(ctx, "Subtotal", labelX, y, { align: "right", color: MUTED });
   text(ctx, formatPence(invoice.subtotal), columns.amount, y, { align: "right" });
   y -= 16;
-  text(ctx, isCredit ? "Total credit" : "Total", columns.price, y, { align: "right", size: 11, bold: true });
+  const vatRows = vatTotalsByCode(
+    invoice.lines.map((l) => ({ amount: l.amount, vatAmount: l.vatAmount ?? 0, vatCode: l.vatCode }))
+  );
+  for (const row of vatRows.filter((r) => r.vat !== 0)) {
+    text(ctx, `VAT ${row.rateBp / 100}% on ${formatPence(row.net)}`, labelX, y, { align: "right", color: MUTED });
+    text(ctx, formatPence(row.vat), columns.amount, y, { align: "right" });
+    y -= 16;
+  }
+  text(ctx, isCredit ? "Total credit" : "Total", labelX, y, { align: "right", size: 11, bold: true });
   text(ctx, formatPence(invoice.total), columns.amount, y, { align: "right", size: 11, bold: true });
   y -= 16;
   if (!isCredit && credited > 0) {
-    text(ctx, "Less credit notes", columns.price, y, { align: "right", color: MUTED });
+    text(ctx, "Less credit notes", labelX, y, { align: "right", color: MUTED });
     text(ctx, `-${formatPence(credited)}`, columns.amount, y, { align: "right" });
     y -= 16;
-    text(ctx, "Amount due", columns.price, y, { align: "right", size: 11, bold: true });
+    text(ctx, "Amount due", labelX, y, { align: "right", size: 11, bold: true });
     text(ctx, formatPence(due), columns.amount, y, { align: "right", size: 11, bold: true });
     y -= 16;
   }
   y -= 10;
+
+  // ── Domestic reverse charge ───────────────────────────────────────────────
+  // HMRC's wording, with the VAT the customer must account for on those lines.
+  for (const row of vatRows.filter((r) => r.reverseCharge)) {
+    const owed = notionalVatPence(row.net, row.code);
+    y = block(
+      ctx,
+      `Reverse charge: customer to pay the VAT to HMRC. VAT at ${row.rateBp / 100}% on ${formatPence(row.net)} is ${formatPence(owed)}.`,
+      MARGIN,
+      y,
+      A4.width - MARGIN * 2,
+      { bold: true }
+    );
+    y -= 10;
+  }
 
   if (isCredit) {
     // ── What the credit does ────────────────────────────────────────────────

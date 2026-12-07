@@ -61,10 +61,11 @@ function lineRows(lines: JournalLineDraft[]) {
     projectId: l.projectId ?? null,
     phaseId: l.phaseId ?? null,
     milestoneId: l.milestoneId ?? null,
+    vatCode: l.vatCode ?? null,
   }));
 }
 
-function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null }[]): JournalLineDraft[] {
+function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null }[]): JournalLineDraft[] {
   return lines.map((l) => ({
     accountId: l.accountId,
     debit: toPence(l.debit),
@@ -73,6 +74,8 @@ function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Pri
     projectId: l.projectId,
     phaseId: l.phaseId,
     milestoneId: l.milestoneId,
+    // A reversal carries the codes too, so a voided sale nets out on the return.
+    vatCode: l.vatCode,
   }));
 }
 

@@ -8,7 +8,7 @@
 import { sumPence, type Pence } from "@/lib/money";
 import { AccountingError } from "./errors";
 import { lineAmountPence, type Milli } from "./sales";
-import { vatCodeProblem } from "./vat-codes";
+import { lineVatPence, vatCodeProblem, vatRegistrationProblems } from "./vat-codes";
 
 export const INVOICE_STATUSES = [
   "DRAFT",
@@ -88,21 +88,29 @@ export interface InvoiceLineInput {
 }
 
 export interface InvoiceLineAmounts extends InvoiceLineInput {
+  /** Net: quantity × price. */
   amount: Pence;
+  /** VAT the line charges (none under the reverse charge or with no code). */
+  vatAmount: Pence;
 }
 
-/** Prices every line, then totals them. No VAT until registration (Phase 7). */
+/**
+ * Prices every line, works out its VAT at line level, then totals them: the
+ * total is net plus VAT, and is what the customer owes.
+ */
 export function priceInvoice(lines: InvoiceLineInput[]): {
   lines: InvoiceLineAmounts[];
   subtotal: Pence;
+  vatTotal: Pence;
   total: Pence;
 } {
-  const priced = lines.map((line) => ({
-    ...line,
-    amount: lineAmountPence(line.quantity, line.unitPrice),
-  }));
+  const priced = lines.map((line) => {
+    const amount = lineAmountPence(line.quantity, line.unitPrice);
+    return { ...line, amount, vatAmount: lineVatPence(amount, line.vatCode) };
+  });
   const subtotal = sumPence(priced.map((l) => l.amount));
-  return { lines: priced, subtotal, total: subtotal };
+  const vatTotal = sumPence(priced.map((l) => l.vatAmount));
+  return { lines: priced, subtotal, vatTotal, total: subtotal + vatTotal };
 }
 
 export interface InvoiceProblem {
@@ -121,7 +129,9 @@ export function validateInvoice(
   invoice: { lines: InvoiceLineInput[] },
   mode: "draft" | "approve",
   /** Credit notes are priced and checked by the same rules. */
-  document: "invoice" | "credit note" = "invoice"
+  document: "invoice" | "credit note",
+  /** From company settings: decides whether lines may, or must, carry a VAT code. */
+  vatRegistered: boolean
 ): InvoiceProblem[] {
   const problems: InvoiceProblem[] = [];
   const noun = document === "invoice" ? "An invoice" : "A credit note";
@@ -150,6 +160,7 @@ export function validateInvoice(
     const vat = vatCodeProblem(line.vatCode, "sales");
     if (vat) problems.push({ code: "LINE_VAT_CODE", message: vat, line: at });
   });
+  problems.push(...vatRegistrationProblems(invoice.lines, mode, vatRegistered));
 
   if (mode === "approve") {
     if (invoice.lines.length === 0) {
@@ -164,29 +175,42 @@ export function validateInvoice(
   return problems;
 }
 
+/** One posting line; `vatCode` lets the VAT return read the journal. */
+export interface DocumentPostingLine {
+  accountId: string;
+  debit: Pence;
+  credit: Pence;
+  vatCode: string | null;
+}
+
 /**
- * The journal an approved invoice posts: debtors owe the total, and each
- * line's income account is credited. Lines sharing an account are summed so
- * the journal reads like a sale, not like a copy of the invoice.
+ * The journal an approved invoice posts: debtors owe the total, each line's
+ * income account is credited with the net, and the VAT goes to the VAT
+ * account. Lines sharing an account and VAT code are summed so the journal
+ * reads like a sale, not like a copy of the invoice; the code stays on each
+ * line so the return can be worked from the ledger.
  */
 export function invoicePostingLines(
-  lines: { amount: Pence; incomeAccountId: string | null }[],
-  debtorsAccountId: string,
-  defaultIncomeAccountId: string
-): { accountId: string; debit: Pence; credit: Pence }[] {
-  const byAccount = new Map<string, Pence>();
+  lines: { amount: Pence; vatAmount: Pence; vatCode: string | null; incomeAccountId: string | null }[],
+  accounts: { debtors: string; defaultIncome: string; vat: string }
+): DocumentPostingLine[] {
+  const net = new Map<string, { accountId: string; vatCode: string | null; amount: Pence }>();
+  const vat = new Map<string, Pence>();
   for (const line of lines) {
-    const accountId = line.incomeAccountId ?? defaultIncomeAccountId;
-    byAccount.set(accountId, (byAccount.get(accountId) ?? 0) + line.amount);
+    const accountId = line.incomeAccountId ?? accounts.defaultIncome;
+    const key = `${accountId}\u0000${line.vatCode ?? ""}`;
+    const sum = net.get(key) ?? { accountId, vatCode: line.vatCode, amount: 0 };
+    sum.amount += line.amount;
+    net.set(key, sum);
+    if (line.vatAmount !== 0 && line.vatCode) {
+      vat.set(line.vatCode, (vat.get(line.vatCode) ?? 0) + line.vatAmount);
+    }
   }
 
-  const total = sumPence([...byAccount.values()]);
-  return [
-    { accountId: debtorsAccountId, debit: total, credit: 0 },
-    ...[...byAccount.entries()].map(([accountId, amount]) => ({
-      accountId,
-      debit: 0,
-      credit: amount,
-    })),
+  const credits: DocumentPostingLine[] = [
+    ...[...net.values()].map((n) => ({ accountId: n.accountId, debit: 0, credit: n.amount, vatCode: n.vatCode })),
+    ...[...vat.entries()].map(([vatCode, amount]) => ({ accountId: accounts.vat, debit: 0, credit: amount, vatCode })),
   ];
+  const total = sumPence(credits.map((c) => c.credit));
+  return [{ accountId: accounts.debtors, debit: total, credit: 0, vatCode: null }, ...credits];
 }

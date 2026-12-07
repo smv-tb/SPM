@@ -64,18 +64,18 @@ describe("priceBill", () => {
 
 describe("validateBill", () => {
   it("lets a draft leave the account empty", () => {
-    expect(validateBill({ lines: [line({ accountId: null })] }, "draft")).toEqual([]);
+    expect(validateBill({ lines: [line({ accountId: null })] }, "draft", false)).toEqual([]);
   });
 
   it("needs an account on every line to approve, and says which", () => {
-    const problems = validateBill({ lines: [line(), line({ accountId: null })] }, "approve");
+    const problems = validateBill({ lines: [line(), line({ accountId: null })] }, "approve", false);
     expect(problems).toEqual([expect.objectContaining({ code: "LINE_ACCOUNT", line: 2 })]);
   });
 
   it("refuses what would corrupt even a draft", () => {
     const codes = validateBill(
       { lines: [line({ description: "  ", quantity: 0, unitPrice: -1 })] },
-      "draft"
+      "draft", false
     ).map((p) => p.code);
     expect(codes).toEqual(["LINE_DESCRIPTION", "LINE_PRICE", "LINE_QUANTITY"]);
   });
@@ -83,37 +83,57 @@ describe("validateBill", () => {
   it("refuses a due date before the bill date", () => {
     const problems = validateBill(
       { lines: [line()], issueDate: toLedgerDate("2026-10-10"), dueDate: toLedgerDate("2026-10-09") },
-      "draft"
+      "draft", false
     );
     expect(problems.map((p) => p.code)).toEqual(["DUE_BEFORE_ISSUE"]);
   });
 
   it("needs something to pay before approval", () => {
-    expect(validateBill({ lines: [] }, "approve").map((p) => p.code)).toEqual(["NO_LINES", "ZERO_TOTAL"]);
-    expect(validateBill({ lines: [line({ unitPrice: 0 })] }, "approve").map((p) => p.code)).toEqual([
+    expect(validateBill({ lines: [] }, "approve", false).map((p) => p.code)).toEqual(["NO_LINES", "ZERO_TOTAL"]);
+    expect(validateBill({ lines: [line({ unitPrice: 0 })] }, "approve", false).map((p) => p.code)).toEqual([
       "ZERO_TOTAL",
     ]);
   });
 });
 
 describe("billPostingLines", () => {
+  const accounts = { creditors: "2100", vat: "2200" };
+  const net = (amount: number, accountId: string) => ({ amount, vatAmount: 0, vatCode: null, accountId });
+
   it("debits each account once and owes the total to creditors", () => {
-    const lines = billPostingLines(
-      [
-        { amount: 1000, accountId: "6400" },
-        { amount: 250, accountId: "6300" },
-        { amount: 500, accountId: "6400" },
-      ],
-      "2100"
-    );
+    const lines = billPostingLines([net(1000, "6400"), net(250, "6300"), net(500, "6400")], accounts);
     expect(lines).toEqual([
-      { accountId: "6400", debit: 1500, credit: 0 },
-      { accountId: "6300", debit: 250, credit: 0 },
-      { accountId: "2100", debit: 0, credit: 1750 },
+      { accountId: "6400", debit: 1500, credit: 0, vatCode: null },
+      { accountId: "6300", debit: 250, credit: 0, vatCode: null },
+      { accountId: "2100", debit: 0, credit: 1750, vatCode: null },
     ]);
     const debits = lines.reduce((s, l) => s + l.debit, 0);
     const credits = lines.reduce((s, l) => s + l.credit, 0);
     expect(debits).toBe(credits);
+  });
+
+  it("debits reclaimable VAT to the VAT account and owes the gross", () => {
+    const lines = billPostingLines(
+      [
+        { amount: 1000, vatAmount: 200, vatCode: "S20", accountId: "6400" },
+        { amount: 500, vatAmount: 0, vatCode: "EX", accountId: "6400" },
+      ],
+      accounts
+    );
+    expect(lines).toEqual([
+      { accountId: "6400", debit: 1000, credit: 0, vatCode: "S20" },
+      { accountId: "6400", debit: 500, credit: 0, vatCode: "EX" },
+      { accountId: "2200", debit: 200, credit: 0, vatCode: "S20" },
+      { accountId: "2100", debit: 0, credit: 1700, vatCode: null },
+    ]);
+  });
+
+  it("posts nothing to VAT under the reverse charge: the return accounts for it", () => {
+    const lines = billPostingLines([{ amount: 1000, vatAmount: 0, vatCode: "RC20", accountId: "6400" }], accounts);
+    expect(lines).toEqual([
+      { accountId: "6400", debit: 1000, credit: 0, vatCode: "RC20" },
+      { accountId: "2100", debit: 0, credit: 1000, vatCode: null },
+    ]);
   });
 });
 

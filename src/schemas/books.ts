@@ -195,6 +195,8 @@ export const billLineSchema = z.object({
   /** May be empty on a draft; approval needs one. */
   accountId: z.string().uuid("Invalid account").nullable().optional(),
   vatCode: z.string().max(20).nullable().optional(),
+  /** The supplier's VAT on this line, when their rounding differs; blank means "work it out". */
+  vatAmount: amount.nullable().optional(),
 });
 
 export const billSchema = z.object({

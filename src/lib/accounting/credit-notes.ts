@@ -19,7 +19,8 @@ import {
   validateInvoice,
   type InvoiceLineInput,
 } from "./invoice";
-import { accountIdForCode, lineRows, userId } from "./invoices";
+import { accountIdForCode, assertStoredFigures, lineRows, userId } from "./invoices";
+import { isVatRegistered } from "./vat-registration";
 import { assertAllocationDate } from "./payment";
 import { lockInvoice, refreshInvoiceStatus, releaseAllocations, settledByInvoice } from "./settlement";
 import { COMPANY_SETTINGS_ID, postNewJournal, reverseJournal } from "./posting";
@@ -147,7 +148,7 @@ function assertCreditable(invoice: { status: string; number: string | null }): v
 
 export async function createDraftCreditNote(tx: Tx, input: CreditNoteInput, actor: AuditActor) {
   const { contact, snapshot } = await resolveParties(tx, input);
-  throwIfProblems(validateInvoice(input, "draft", "credit note"), "saved");
+  throwIfProblems(validateInvoice(input, "draft", "credit note", await isVatRegistered(tx)), "saved");
   const priced = priceInvoice(input.lines);
 
   const note = await tx.creditNote.create({
@@ -160,6 +161,7 @@ export async function createDraftCreditNote(tx: Tx, input: CreditNoteInput, acto
       projectId: input.projectId ?? null,
       ...snapshot,
       subtotal: fromPence(priced.subtotal),
+      vatTotal: fromPence(priced.vatTotal),
       total: fromPence(priced.total),
       createdById: userId(actor),
       lines: { create: lineRows(priced.lines) },
@@ -198,7 +200,7 @@ export async function updateDraftCreditNote(
 ) {
   const existing = await loadDraft(tx, id, "edited");
   const { contact, snapshot } = await resolveParties(tx, input);
-  throwIfProblems(validateInvoice(input, "draft", "credit note"), "saved");
+  throwIfProblems(validateInvoice(input, "draft", "credit note", await isVatRegistered(tx)), "saved");
   const priced = priceInvoice(input.lines);
 
   await tx.creditNoteLine.deleteMany({ where: { creditNoteId: id } });
@@ -213,6 +215,7 @@ export async function updateDraftCreditNote(
       projectId: input.projectId ?? null,
       ...snapshot,
       subtotal: fromPence(priced.subtotal),
+      vatTotal: fromPence(priced.vatTotal),
       total: fromPence(priced.total),
       lines: { create: lineRows(priced.lines) },
     },
@@ -363,7 +366,6 @@ export async function approveCreditNote(tx: Tx, id: string, actor: AuditActor) {
     incomeAccountId: line.incomeAccountId,
     vatCode: line.vatCode,
   }));
-  throwIfProblems(validateInvoice({ lines }, "approve", "credit note"), "approved");
 
   if (existing.invoiceId) {
     const invoice = await tx.invoice.findUnique({ where: { id: existing.invoiceId } });
@@ -371,22 +373,32 @@ export async function approveCreditNote(tx: Tx, id: string, actor: AuditActor) {
   }
 
   const settings = await tx.$queryRaw<
-    { creditNotePrefix: string; nextCreditNoteNumber: number; invoiceNumberPad: number }[]
+    { creditNotePrefix: string; nextCreditNoteNumber: number; invoiceNumberPad: number; vatRegistered: boolean }[]
   >`
-    SELECT "creditNotePrefix", "nextCreditNoteNumber", "invoiceNumberPad"
+    SELECT "creditNotePrefix", "nextCreditNoteNumber", "invoiceNumberPad", "vatRegistered"
       FROM "company_settings" WHERE "id" = ${COMPANY_SETTINGS_ID} FOR UPDATE
   `;
   if (settings.length === 0) {
     throw new AccountingError("NO_SETTINGS", "Company settings are missing", 500);
   }
-  const { creditNotePrefix, nextCreditNoteNumber, invoiceNumberPad } = settings[0];
+  const { creditNotePrefix, nextCreditNoteNumber, invoiceNumberPad, vatRegistered } = settings[0];
+  throwIfProblems(validateInvoice({ lines }, "approve", "credit note", vatRegistered), "approved");
   const number = formatInvoiceNumber(creditNotePrefix, nextCreditNoteNumber, invoiceNumberPad);
 
   const priced = priceInvoice(lines);
+  assertStoredFigures("Credit note", existing, priced);
   const postingLines = creditNotePostingLines(
-    priced.lines.map((l) => ({ amount: l.amount, incomeAccountId: l.incomeAccountId ?? null })),
-    await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS),
-    await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.SALES)
+    priced.lines.map((l) => ({
+      amount: l.amount,
+      vatAmount: l.vatAmount,
+      vatCode: l.vatCode ?? null,
+      incomeAccountId: l.incomeAccountId ?? null,
+    })),
+    {
+      debtors: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS),
+      defaultIncome: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.SALES),
+      vat: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.VAT),
+    }
   );
 
   const journal = await postNewJournal(

@@ -48,7 +48,8 @@ describe("priceInvoice", () => {
     const priced = priceInvoice([line()]);
     expect(priced.lines[0].amount).toBe(25_000);
     expect(priced.subtotal).toBe(25_000);
-    // No VAT until registration, so the total is the subtotal.
+    // No VAT code, no VAT: the total is the subtotal.
+    expect(priced.vatTotal).toBe(0);
     expect(priced.total).toBe(25_000);
   });
 
@@ -67,28 +68,28 @@ describe("priceInvoice", () => {
 
 describe("validateInvoice", () => {
   it("accepts a normal line", () => {
-    expect(validateInvoice({ lines: [line()] }, "approve")).toEqual([]);
+    expect(validateInvoice({ lines: [line()] }, "approve", "invoice", false)).toEqual([]);
   });
 
   it("refuses a nameless or unitless line, naming the line", () => {
-    const problems = validateInvoice({ lines: [line(), line({ name: "  " })] }, "draft");
+    const problems = validateInvoice({ lines: [line(), line({ name: "  " })] }, "draft", "invoice", false);
     expect(problems).toEqual([{ code: "LINE_NAME", message: expect.any(String), line: 2 }]);
   });
 
   it("refuses a zero or negative quantity — that is a credit note", () => {
-    expect(validateInvoice({ lines: [line({ quantity: 0 })] }, "draft")[0].code).toBe("LINE_QUANTITY");
-    expect(validateInvoice({ lines: [line({ quantity: toMilli("-1") })] }, "draft")[0].code).toBe(
+    expect(validateInvoice({ lines: [line({ quantity: 0 })] }, "draft", "invoice", false)[0].code).toBe("LINE_QUANTITY");
+    expect(validateInvoice({ lines: [line({ quantity: toMilli("-1") })] }, "draft", "invoice", false)[0].code).toBe(
       "LINE_QUANTITY"
     );
   });
 
   it("lets a draft have no lines, but not an approval", () => {
-    expect(validateInvoice({ lines: [] }, "draft")).toEqual([]);
-    expect(validateInvoice({ lines: [] }, "approve").map((p) => p.code)).toContain("NO_LINES");
+    expect(validateInvoice({ lines: [] }, "draft", "invoice", false)).toEqual([]);
+    expect(validateInvoice({ lines: [] }, "approve", "invoice", false).map((p) => p.code)).toContain("NO_LINES");
   });
 
   it("refuses to approve an invoice for nothing", () => {
-    const problems = validateInvoice({ lines: [line({ unitPrice: 0 })] }, "approve");
+    const problems = validateInvoice({ lines: [line({ unitPrice: 0 })] }, "approve", "invoice", false);
     expect(problems.map((p) => p.code)).toContain("ZERO_TOTAL");
   });
 });
@@ -127,47 +128,70 @@ describe("status transitions", () => {
 });
 
 describe("invoicePostingLines", () => {
-  const DEBTORS = "acc-1100";
-  const SALES = "acc-4000";
+  const accounts = { debtors: "acc-1100", defaultIncome: "acc-4000", vat: "acc-2200" };
   const OTHER = "acc-4100";
+  const net = (amount: number, incomeAccountId: string | null = null) => ({
+    amount,
+    vatAmount: 0,
+    vatCode: null,
+    incomeAccountId,
+  });
 
   it("debits debtors the total and credits sales", () => {
-    const lines = invoicePostingLines([{ amount: 25_000, incomeAccountId: null }], DEBTORS, SALES);
-    expect(lines).toEqual([
-      { accountId: DEBTORS, debit: 25_000, credit: 0 },
-      { accountId: SALES, debit: 0, credit: 25_000 },
+    expect(invoicePostingLines([net(25_000)], accounts)).toEqual([
+      { accountId: accounts.debtors, debit: 25_000, credit: 0, vatCode: null },
+      { accountId: accounts.defaultIncome, debit: 0, credit: 25_000, vatCode: null },
     ]);
   });
 
   it("sums lines that share an income account", () => {
+    expect(invoicePostingLines([net(25_000), net(10_000), net(5_000, OTHER)], accounts)).toEqual([
+      { accountId: accounts.debtors, debit: 40_000, credit: 0, vatCode: null },
+      { accountId: accounts.defaultIncome, debit: 0, credit: 35_000, vatCode: null },
+      { accountId: OTHER, debit: 0, credit: 5_000, vatCode: null },
+    ]);
+  });
+
+  it("credits VAT to the VAT account and keeps each code on its lines", () => {
     const lines = invoicePostingLines(
       [
-        { amount: 25_000, incomeAccountId: null },
-        { amount: 10_000, incomeAccountId: null },
-        { amount: 5_000, incomeAccountId: OTHER },
+        { amount: 10_000, vatAmount: 2_000, vatCode: "S20", incomeAccountId: null },
+        { amount: 5_000, vatAmount: 1_000, vatCode: "S20", incomeAccountId: null },
+        { amount: 2_000, vatAmount: 100, vatCode: "R5", incomeAccountId: null },
+        { amount: 1_000, vatAmount: 0, vatCode: "Z0", incomeAccountId: null },
       ],
-      DEBTORS,
-      SALES
+      accounts
     );
     expect(lines).toEqual([
-      { accountId: DEBTORS, debit: 40_000, credit: 0 },
-      { accountId: SALES, debit: 0, credit: 35_000 },
-      { accountId: OTHER, debit: 0, credit: 5_000 },
+      { accountId: accounts.debtors, debit: 21_100, credit: 0, vatCode: null },
+      { accountId: accounts.defaultIncome, debit: 0, credit: 15_000, vatCode: "S20" },
+      { accountId: accounts.defaultIncome, debit: 0, credit: 2_000, vatCode: "R5" },
+      { accountId: accounts.defaultIncome, debit: 0, credit: 1_000, vatCode: "Z0" },
+      { accountId: accounts.vat, debit: 0, credit: 3_000, vatCode: "S20" },
+      { accountId: accounts.vat, debit: 0, credit: 100, vatCode: "R5" },
     ]);
+  });
+
+  it("posts no VAT line under the domestic reverse charge", () => {
+    const lines = invoicePostingLines(
+      [{ amount: 10_000, vatAmount: 0, vatCode: "DRC20S", incomeAccountId: null }],
+      accounts
+    );
+    expect(lines.map((l) => l.accountId)).toEqual([accounts.debtors, accounts.defaultIncome]);
+    expect(lines[1].vatCode).toBe("DRC20S");
   });
 
   it("balances whatever the split", () => {
     const lines = invoicePostingLines(
       [
-        { amount: 3_333, incomeAccountId: OTHER },
-        { amount: 6_667, incomeAccountId: null },
+        { amount: 3_333, vatAmount: 667, vatCode: "S20", incomeAccountId: OTHER },
+        net(6_667),
       ],
-      DEBTORS,
-      SALES
+      accounts
     );
     const debit = lines.reduce((s, l) => s + l.debit, 0);
     const credit = lines.reduce((s, l) => s + l.credit, 0);
     expect(debit).toBe(credit);
-    expect(debit).toBe(10_000);
+    expect(debit).toBe(10_667);
   });
 });

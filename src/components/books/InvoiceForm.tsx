@@ -10,7 +10,7 @@ import { clientFetch } from "@/lib/client-fetch";
 import { formatPence, fromPence, toPence } from "@/lib/money";
 import { calendarDateKey, toLedgerDate, ledgerDateKey } from "@/lib/accounting/dates";
 import { describePaymentTerms, dueDateFrom, lineAmountPence, toMilli } from "@/lib/accounting/sales";
-import { vatCodesFor } from "@/lib/accounting/vat-codes";
+import { lineVatPence, vatCodesFor, vatTotalsByCode } from "@/lib/accounting/vat-codes";
 import { Plus, Trash2 } from "lucide-react";
 
 export interface InvoiceCustomer {
@@ -165,7 +165,18 @@ export function InvoiceForm({
 
   const customer = customers.find((c) => c.id === contactId) ?? null;
   const termsDays = Number.isInteger(Number(terms)) && Number(terms) >= 0 ? Number(terms) : 0;
-  const total = useMemo(() => lines.reduce((sum, line) => sum + safeAmount(line), 0), [lines]);
+  // The same pricing the server applies: net per line, VAT per line, then totals.
+  const priced = useMemo(
+    () =>
+      lines.map((line) => {
+        const amount = safeAmount(line);
+        return { amount, vatAmount: lineVatPence(amount, line.vatCode || null), vatCode: line.vatCode || null };
+      }),
+    [lines]
+  );
+  const subtotal = priced.reduce((sum, l) => sum + l.amount, 0);
+  const vatRows = vatTotalsByCode(priced);
+  const total = subtotal + priced.reduce((sum, l) => sum + l.vatAmount, 0);
 
   const dueDate = useMemo(() => {
     try {
@@ -470,8 +481,16 @@ export function InvoiceForm({
         <div className="rounded-lg border border-border p-4 space-y-1 text-sm self-start">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Subtotal</span>
-            <span className="tabular-nums">{formatPence(total)}</span>
+            <span className="tabular-nums">{formatPence(subtotal)}</span>
           </div>
+          {vatRows
+            .filter((row) => row.vat !== 0)
+            .map((row) => (
+              <div key={row.code} className="flex justify-between">
+                <span className="text-muted-foreground">VAT {row.rateBp / 100}% on {formatPence(row.net)}</span>
+                <span className="tabular-nums">{formatPence(row.vat)}</span>
+              </div>
+            ))}
           <div className="flex justify-between font-semibold text-base">
             <span>{isCredit ? "Total credit" : "Total"}</span>
             <span className="tabular-nums">{formatPence(total)}</span>
@@ -486,7 +505,9 @@ export function InvoiceForm({
           )}
           <p className="text-xs text-muted-foreground pt-1">
             {showVatCodes
-              ? "VAT codes are recorded on each line; VAT amounts are not worked out yet."
+              ? vatRows.some((row) => row.reverseCharge)
+                ? "Reverse charge lines carry no VAT: the customer accounts for it."
+                : "VAT is worked out on each line from its code."
               : "No VAT: the company is not VAT registered."}
           </p>
         </div>

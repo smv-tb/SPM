@@ -18,6 +18,7 @@ import {
 } from "./invoice";
 import { COMPANY_SETTINGS_ID, postNewJournal, reverseJournal } from "./posting";
 import { dueDateFrom, effectiveShippingAddress, fromMilli, normaliseAddress, toMilli } from "./sales";
+import { isVatRegistered } from "./vat-registration";
 
 /**
  * The only code that writes invoices. Like the posting service, everything
@@ -83,6 +84,7 @@ export function lineRows(lines: ReturnType<typeof priceInvoice>["lines"]) {
     unitPrice: fromPence(line.unitPrice),
     amount: fromPence(line.amount),
     vatCode: line.vatCode ?? null,
+    vatAmount: fromPence(line.vatAmount),
     incomeAccountId: line.incomeAccountId ?? null,
   }));
 }
@@ -107,7 +109,7 @@ function customerSnapshot(contact: {
 
 export async function createDraftInvoice(tx: Tx, input: InvoiceInput, actor: AuditActor) {
   const contact = await loadCustomer(tx, input.contactId);
-  throwIfProblems(validateInvoice(input, "draft"), "saved");
+  throwIfProblems(validateInvoice(input, "draft", "invoice", await isVatRegistered(tx)), "saved");
 
   const terms = input.paymentTermsDays ?? contact.paymentTermsDays;
   const priced = priceInvoice(input.lines);
@@ -123,6 +125,7 @@ export async function createDraftInvoice(tx: Tx, input: InvoiceInput, actor: Aud
       projectId: input.projectId ?? null,
       ...customerSnapshot(contact),
       subtotal: fromPence(priced.subtotal),
+      vatTotal: fromPence(priced.vatTotal),
       total: fromPence(priced.total),
       createdById: userId(actor),
       lines: { create: lineRows(priced.lines) },
@@ -153,7 +156,7 @@ export async function updateDraftInvoice(tx: Tx, id: string, input: InvoiceInput
   }
 
   const contact = await loadCustomer(tx, input.contactId);
-  throwIfProblems(validateInvoice(input, "draft"), "saved");
+  throwIfProblems(validateInvoice(input, "draft", "invoice", await isVatRegistered(tx)), "saved");
 
   const terms = input.paymentTermsDays ?? contact.paymentTermsDays;
   const priced = priceInvoice(input.lines);
@@ -174,6 +177,7 @@ export async function updateDraftInvoice(tx: Tx, id: string, input: InvoiceInput
       projectId: input.projectId ?? null,
       ...customerSnapshot(contact),
       subtotal: fromPence(priced.subtotal),
+      vatTotal: fromPence(priced.vatTotal),
       total: fromPence(priced.total),
       lines: { create: lineRows(priced.lines) },
     },
@@ -214,6 +218,32 @@ export async function deleteDraftInvoice(tx: Tx, id: string, actor: AuditActor):
   });
 }
 
+/**
+ * The figures a draft was saved with must be the ones its lines price to now,
+ * or the approved document would say one total and post another. They can
+ * only differ for a draft saved before VAT amounts existed; saving it again
+ * stores them.
+ */
+export function assertStoredFigures(
+  noun: string,
+  stored: { subtotal: Prisma.Decimal; vatTotal: Prisma.Decimal; total: Prisma.Decimal; lines: { vatAmount: Prisma.Decimal }[] },
+  priced: { subtotal: Pence; vatTotal: Pence; total: Pence; lines: { vatAmount: Pence }[] }
+): void {
+  const same =
+    toPence(stored.subtotal) === priced.subtotal &&
+    toPence(stored.vatTotal) === priced.vatTotal &&
+    toPence(stored.total) === priced.total &&
+    stored.lines.length === priced.lines.length &&
+    stored.lines.every((line, i) => toPence(line.vatAmount) === priced.lines[i].vatAmount);
+  if (!same) {
+    throw new AccountingError(
+      "STALE_FIGURES",
+      `${noun} totals are out of date: save the draft again, then approve it`,
+      409
+    );
+  }
+}
+
 export async function accountIdForCode(tx: Tx, code: string): Promise<string> {
   const account = await tx.ledgerAccount.findUnique({ where: { code } });
   if (!account) {
@@ -228,7 +258,7 @@ export async function accountIdForCode(tx: Tx, code: string): Promise<string> {
 
 /**
  * Approval is the moment an invoice becomes a document: it takes the next
- * number in the sequence and posts Dr trade debtors / Cr income.
+ * number in the sequence and posts Dr trade debtors / Cr income and VAT.
  *
  * The number comes from the same row-locked settings row the journal counter
  * uses, so concurrent approvals queue rather than collide, and a refused
@@ -253,23 +283,32 @@ export async function approveInvoice(tx: Tx, id: string, actor: AuditActor) {
     incomeAccountId: line.incomeAccountId,
     vatCode: line.vatCode,
   }));
-  throwIfProblems(validateInvoice({ lines }, "approve"), "approved");
 
-  const settings = await tx.$queryRaw<{ invoicePrefix: string; nextInvoiceNumber: number; invoiceNumberPad: number }[]>`
-    SELECT "invoicePrefix", "nextInvoiceNumber", "invoiceNumberPad"
+  const settings = await tx.$queryRaw<{ invoicePrefix: string; nextInvoiceNumber: number; invoiceNumberPad: number; vatRegistered: boolean }[]>`
+    SELECT "invoicePrefix", "nextInvoiceNumber", "invoiceNumberPad", "vatRegistered"
       FROM "company_settings" WHERE "id" = ${COMPANY_SETTINGS_ID} FOR UPDATE
   `;
   if (settings.length === 0) {
     throw new AccountingError("NO_SETTINGS", "Company settings are missing", 500);
   }
-  const { invoicePrefix, nextInvoiceNumber, invoiceNumberPad } = settings[0];
+  const { invoicePrefix, nextInvoiceNumber, invoiceNumberPad, vatRegistered } = settings[0];
+  throwIfProblems(validateInvoice({ lines }, "approve", "invoice", vatRegistered), "approved");
   const number = formatInvoiceNumber(invoicePrefix, nextInvoiceNumber, invoiceNumberPad);
 
   const priced = priceInvoice(lines);
+  assertStoredFigures("Invoice", existing, priced);
   const postingLines = invoicePostingLines(
-    priced.lines.map((l) => ({ amount: l.amount, incomeAccountId: l.incomeAccountId ?? null })),
-    await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS),
-    await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.SALES)
+    priced.lines.map((l) => ({
+      amount: l.amount,
+      vatAmount: l.vatAmount,
+      vatCode: l.vatCode ?? null,
+      incomeAccountId: l.incomeAccountId ?? null,
+    })),
+    {
+      debtors: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS),
+      defaultIncome: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.SALES),
+      vat: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.VAT),
+    }
   );
 
   const journal = await postNewJournal(

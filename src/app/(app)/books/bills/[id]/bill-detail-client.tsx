@@ -22,6 +22,7 @@ import { RecordPaymentDialog } from "@/components/books/PaymentDialogs";
 import type { SerializedBill } from "@/lib/accounting/serialize";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { FileText, Image as ImageIcon, Paperclip, Trash2 } from "lucide-react";
+import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
 
 interface Props {
   bill: SerializedBill;
@@ -215,7 +216,10 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
                 <tbody className="divide-y divide-border">
                   {(bill.lines ?? []).map((line) => (
                     <tr key={line.id}>
-                      <td className="px-5 py-3 font-medium">{line.description}</td>
+                      <td className="px-5 py-3">
+                        <span className="font-medium">{line.description}</span>
+                        <LineVatNote line={line} />
+                      </td>
                       <td className="px-3 py-3">
                         {line.accountCode ? (
                           `${line.accountCode} ${line.accountName}`
@@ -230,6 +234,7 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
                   ))}
                 </tbody>
                 <tfoot className="border-t border-border">
+                  <VatTotalRows lines={bill.lines ?? []} subtotal={bill.subtotal} labelSpan={4} />
                   <tr>
                     <td className="px-5 py-3 font-semibold" colSpan={4}>
                       Total

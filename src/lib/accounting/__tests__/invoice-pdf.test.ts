@@ -5,6 +5,7 @@ import {
   pdfCompany,
   invoicePdfFilename,
   renderInvoicePdf,
+  vatColumnLabel,
   wrapText,
   type InvoicePdfCompany,
   type InvoicePdfInvoice,
@@ -163,5 +164,44 @@ describe("pdfCompany with an encrypted account number", () => {
     expect(pdfCompany({ bankAccountNumber: sealed }).bankAccountNumber).toBe("55667788");
     expect(pdfCompany({ bankAccountNumber: "11112222" }).bankAccountNumber).toBe("11112222"); // legacy row
     expect(pdfCompany({ bankAccountNumber: null }).bankAccountNumber).toBeNull();
+  });
+
+  it("renders a VAT invoice with a reverse-charge line", async () => {
+    const bytes = await renderInvoicePdf(
+      {
+        ...invoice,
+        subtotal: 125_000,
+        vatTotal: 5_000,
+        total: 130_000,
+        lines: [
+          { ...invoice.lines[0], vatCode: "S20", vatAmount: 5_000 },
+          {
+            code: null,
+            name: "Groundworks labour",
+            description: null,
+            unit: "day",
+            quantity: "2",
+            unitPrice: 50_000,
+            amount: 100_000,
+            vatCode: "DRC20S",
+            vatAmount: 0,
+          },
+        ],
+      },
+      { ...company, vatRegistered: true, vatNumber: "GB000000000" }
+    );
+    const parsed = await PDFDocument.load(bytes);
+    expect(parsed.getPageCount()).toBe(1);
+  });
+});
+
+describe("vatColumnLabel", () => {
+  it("prints the rate, or how the line is treated", () => {
+    expect(vatColumnLabel("S20")).toBe("20%");
+    expect(vatColumnLabel("R5")).toBe("5%");
+    expect(vatColumnLabel("Z0")).toBe("0%");
+    expect(vatColumnLabel("EX")).toBe("Exempt");
+    expect(vatColumnLabel("DRC20S")).toBe("RC");
+    expect(vatColumnLabel(null)).toBe("");
   });
 });

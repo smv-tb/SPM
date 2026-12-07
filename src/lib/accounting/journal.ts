@@ -16,6 +16,8 @@ export interface JournalLineDraft {
   projectId?: string | null;
   phaseId?: string | null;
   milestoneId?: string | null;
+  /** Set by document postings so the VAT return can read the ledger. */
+  vatCode?: string | null;
 }
 
 export interface AccountRef {
