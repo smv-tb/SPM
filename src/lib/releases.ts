@@ -14,6 +14,18 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.3.0",
+    date: "2026-12-07",
+    highlights: [
+      "VAT: once the company is VAT registered, every invoice, credit note and bill line takes a VAT code, VAT is added to the total, and the invoice PDF shows a VAT column and a row per rate. Bills keep the supplier's own VAT figure.",
+      "Bank reconciliation report: see what is reconciled and what is still outstanding as at any date. Matches inside a locked period can no longer be undone.",
+      "Importing a bank statement works again: the last step was refused with \"The column settings are not valid\" for bank accounts (credit cards were not affected).",
+      "Tasks now have a kanban board view alongside the list.",
+      "List screens use compact filter pills, so more of the list fits on screen.",
+      "Security and dependency updates behind the scenes.",
+    ],
+  },
+  {
     version: "0.2.0",
     date: "2026-11-16",
     highlights: [
