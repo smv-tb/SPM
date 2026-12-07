@@ -7,6 +7,7 @@ import { AccountingError } from "@/lib/accounting/errors";
 import { toLineDrafts } from "@/lib/accounting/input";
 import { createDraftJournal, postJournal, postNewJournal } from "@/lib/accounting/posting";
 import { serializeEntry } from "@/lib/accounting/serialize";
+import { loadMissingReceipts } from "@/lib/accounting/receipts-query";
 import { journalSchema } from "@/schemas/books";
 import { tryCatchTool, defineTool } from "../errors";
 
@@ -228,6 +229,25 @@ export function registerJournalTools(
             nextCursor: hasMore ? (entries[entries.length - 1]?.id ?? null) : null,
             hasMore,
           };
+        })
+      )
+  ));
+  handlers.set("receipts_missing", defineTool(
+    "Posted spending with no proof of expense: journals that debit an expense (or an asset bought) and have no receipt attached, no \"no receipt needed\" reason, and — for a bill's journal — nothing attached to the bill. Newest first, with what it was spent on, where it was paid from and the amount in integer pence. Read-only: receipts are attached by a person in the app.",
+    {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "Earliest ledger date, YYYY-MM-DD" },
+        to: { type: "string", description: "Latest ledger date, YYYY-MM-DD" },
+      },
+    },
+    async (args) =>
+      tryCatchTool(() =>
+        booksResult(async () => {
+          const from = args.from ? toLedgerDate(String(dateArg(args.from))) : null;
+          const to = args.to ? toLedgerDate(String(dateArg(args.to))) : null;
+          const rows = await loadMissingReceipts(prisma, { from, to });
+          return { count: rows.length, total: rows.reduce((sum, r) => sum + r.amount, 0), rows };
         })
       )
   ));

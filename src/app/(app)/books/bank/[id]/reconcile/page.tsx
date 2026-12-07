@@ -8,6 +8,7 @@ import { ledgerDateKey } from "@/lib/accounting/dates";
 import { SYSTEM_ACCOUNT_CODES } from "@/lib/accounting/chart";
 import { reconcileView } from "@/lib/accounting/reconciliation";
 import { serializeBankAccount } from "@/lib/accounting/serialize";
+import { missingReceiptWhere } from "@/lib/accounting/receipts-query";
 import { ReconcileClient } from "./reconcile-client";
 
 export default async function ReconcilePage({ params }: { params: Promise<{ id: string }> }) {
@@ -42,6 +43,17 @@ export default async function ReconcilePage({ params }: { params: Promise<{ id: 
     }),
   ]);
 
+  // Which of the recently matched journals still lack a receipt, so it can be attached from here.
+  const recentEntryIds = recent.flatMap((r) => r.journalLines.map((j) => j.journalLine.entry.id));
+  const lacking = new Set(
+    (
+      await prisma.journalEntry.findMany({
+        where: { id: { in: recentEntryIds }, ...missingReceiptWhere() },
+        select: { id: true },
+      })
+    ).map((e) => e.id)
+  );
+
   return (
     <ReconcileClient
       account={serializeBankAccount(account)}
@@ -60,6 +72,7 @@ export default async function ReconcilePage({ params }: { params: Promise<{ id: 
           entryId: j.journalLine.entry.id,
           label: j.journalLine.entry.memo,
           number: j.journalLine.entry.number,
+          missingReceipt: lacking.has(j.journalLine.entry.id),
         })),
       }))}
       canReconcile={hasPermission(session, "books:post")}
