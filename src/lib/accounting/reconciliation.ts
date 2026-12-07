@@ -2,11 +2,11 @@ import { Prisma } from "@prisma/client";
 import { formatPence, fromPence, sumPence, toPence, type Pence } from "@/lib/money";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
-import { ledgerDateKey } from "./dates";
+import { isOnOrBeforeLockDate, ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
 import { userId } from "./invoices";
 import { recordReceipt } from "./payments";
-import { postNewJournal } from "./posting";
+import { COMPANY_SETTINGS_ID, postNewJournal } from "./posting";
 import {
   suggestMatches,
   type BookLineIn,
@@ -629,10 +629,31 @@ export async function createAndReconcile(
 export async function unreconcile(tx: Tx, reconciliationId: string, actor: AuditActor) {
   const existing = await tx.bankReconciliation.findUnique({
     where: { id: reconciliationId },
-    include: { statementLines: { select: { id: true } }, journalLines: true },
+    include: {
+      statementLines: { select: { id: true, date: true } },
+      journalLines: { include: { journalLine: { select: { entry: { select: { date: true } } } } } },
+    },
   });
   if (!existing) throw new AccountingError("NOT_FOUND", "That match no longer exists", 404);
   await lockAccount(tx, existing.bankAccountId);
+
+  // A match inside the closed period is part of that period's reconciliation
+  // (the database refuses it too). One with a side after the lock date is not.
+  const settings = await tx.companySettings.findUnique({
+    where: { id: COMPANY_SETTINGS_ID },
+    select: { lockDate: true },
+  });
+  const locked = (date: Date) => isOnOrBeforeLockDate(date, settings?.lockDate ?? null);
+  if (
+    existing.statementLines.some((l) => locked(l.date)) &&
+    existing.journalLines.some((l) => locked(l.journalLine.entry.date))
+  ) {
+    throw new AccountingError(
+      "LOCKED_PERIOD",
+      `The books are closed to ${ledgerDateKey(settings!.lockDate!)}: a match inside that period cannot be undone`,
+      409
+    );
+  }
 
   await tx.statementLine.updateMany({
     where: { reconciliationId },
@@ -644,7 +665,11 @@ export async function unreconcile(tx: Tx, reconciliationId: string, actor: Audit
     action: "bank.unreconcile",
     entityType: "BankReconciliation",
     entityId: reconciliationId,
-    before: existing,
+    before: {
+      ...existing,
+      statementLines: existing.statementLines.map(({ id }) => ({ id })),
+      journalLines: existing.journalLines.map(({ journalLineId, reconciliationId: id }) => ({ journalLineId, reconciliationId: id })),
+    },
   });
 }
 
