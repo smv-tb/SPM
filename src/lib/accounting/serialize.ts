@@ -96,6 +96,7 @@ interface InvoiceLineRow {
   quantity: { toFixed(): string } | string | number;
   unitPrice: Money;
   amount: Money;
+  vatAmount: Money;
   incomeAccountId: string | null;
   vatCode: string | null;
 }
@@ -116,6 +117,7 @@ interface InvoiceRow {
   shipToAddress: string | null;
   taxId: string | null;
   subtotal: Money;
+  vatTotal: Money;
   total: Money;
   projectId: string | null;
   journalEntryId: string | null;
@@ -173,6 +175,7 @@ function serializeDocumentLine(line: InvoiceLineRow) {
     quantity: typeof line.quantity === "object" ? line.quantity.toFixed() : String(line.quantity),
     unitPrice: toPence(line.unitPrice),
     amount: toPence(line.amount),
+    vatAmount: toPence(line.vatAmount),
     incomeAccountId: line.incomeAccountId,
     vatCode: line.vatCode,
   };
@@ -230,6 +233,7 @@ export function serializeInvoice(invoice: InvoiceRow) {
     shipToAddress: invoice.shipToAddress,
     taxId: invoice.taxId,
     subtotal: toPence(invoice.subtotal),
+    vatTotal: toPence(invoice.vatTotal),
     projectId: invoice.projectId,
     journalEntryId: invoice.journalEntryId,
     journalNumber: invoice.journalEntry?.number ?? null,
@@ -257,6 +261,7 @@ interface CreditNoteRow {
   shipToAddress: string | null;
   taxId: string | null;
   subtotal: Money;
+  vatTotal: Money;
   total: Money;
   projectId: string | null;
   journalEntryId: string | null;
@@ -297,6 +302,7 @@ export function serializeCreditNote(note: CreditNoteRow) {
     shipToAddress: note.shipToAddress,
     taxId: note.taxId,
     subtotal: toPence(note.subtotal),
+    vatTotal: toPence(note.vatTotal),
     projectId: note.projectId,
     journalEntryId: note.journalEntryId,
     journalNumber: note.journalEntry?.number ?? null,
@@ -501,6 +507,7 @@ interface BillLineRow {
   unitPrice: Money;
   amount: Money;
   vatCode: string | null;
+  vatAmount: Money;
   accountId: string | null;
   account?: { code: string; name: string } | null;
 }
@@ -523,6 +530,7 @@ interface BillRow {
   dueDate: Date;
   notes: string | null;
   subtotal: Money;
+  vatTotal: Money;
   total: Money;
   projectId: string | null;
   journalEntryId: string | null;
@@ -566,6 +574,7 @@ export function serializeBill(bill: BillRow) {
     ...serializeBillRow(bill),
     notes: bill.notes,
     subtotal: toPence(bill.subtotal),
+    vatTotal: toPence(bill.vatTotal),
     projectId: bill.projectId,
     journalEntryId: bill.journalEntryId,
     journalNumber: bill.journalEntry?.number ?? null,
@@ -580,6 +589,7 @@ export function serializeBill(bill: BillRow) {
       unitPrice: toPence(line.unitPrice),
       amount: toPence(line.amount),
       vatCode: line.vatCode,
+      vatAmount: toPence(line.vatAmount),
       accountId: line.accountId,
       accountCode: line.account?.code ?? null,
       accountName: line.account?.name ?? null,

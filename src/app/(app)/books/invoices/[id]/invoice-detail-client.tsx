@@ -27,6 +27,7 @@ import type { SerializedInvoice } from "@/lib/accounting/serialize";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { RecordPaymentDialog } from "@/components/books/PaymentDialogs";
 import { BANK_CHANGE_NOTICE_APPROVALS, type BankChangeNotice } from "@/lib/accounting/bank-details-change";
+import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
 
 interface Props {
   invoice: SerializedInvoice;
@@ -35,6 +36,7 @@ interface Props {
   products: InvoiceProduct[];
   canEdit: boolean;
   canApprove: boolean;
+  showVatCodes: boolean;
   /** Set while the payee details changed recently and fewer than three invoices have been approved since. */
   bankChangeNotice: BankChangeNotice | null;
 }
@@ -55,6 +57,7 @@ export function InvoiceDetailClient({
   products,
   canEdit,
   canApprove,
+  showVatCodes,
   bankChangeNotice,
 }: Props) {
   const router = useRouter();
@@ -106,6 +109,7 @@ export function InvoiceDetailClient({
                 customers={customers}
                 products={products}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 invoice={{
                   id: invoice.id,
                   contactId: invoice.contactId,
@@ -248,6 +252,7 @@ export function InvoiceDetailClient({
                             {line.description}
                           </span>
                         )}
+                        <LineVatNote line={line} />
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{line.quantity}</td>
                       <td className="px-3 py-3 text-right tabular-nums">
@@ -259,14 +264,7 @@ export function InvoiceDetailClient({
                   ))}
                 </tbody>
                 <tfoot className="border-t border-border">
-                  <tr>
-                    <td className="px-5 py-2 text-muted-foreground" colSpan={3}>
-                      Subtotal
-                    </td>
-                    <td className="px-5 py-2 text-right tabular-nums">
-                      {formatPence(invoice.subtotal)}
-                    </td>
-                  </tr>
+                  <VatTotalRows lines={invoice.lines ?? []} subtotal={invoice.subtotal} labelSpan={3} alwaysSubtotal />
                   <tr>
                     <td className="px-5 py-3 font-semibold" colSpan={3}>
                       Total

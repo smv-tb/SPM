@@ -16,9 +16,10 @@ interface Props {
   customers: InvoiceCustomer[];
   products: InvoiceProduct[];
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
-export function NewInvoiceClient({ customers, products, canApprove }: Props) {
+export function NewInvoiceClient({ customers, products, canApprove, showVatCodes }: Props) {
   const router = useRouter();
 
   return (
@@ -49,6 +50,7 @@ export function NewInvoiceClient({ customers, products, canApprove }: Props) {
                 customers={customers}
                 products={products}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 onSaved={(id) => router.push(`/books/invoices/${id}`)}
                 onCancel={() => router.push("/books/invoices")}
               />

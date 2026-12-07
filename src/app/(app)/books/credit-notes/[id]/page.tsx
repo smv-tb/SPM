@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
+import { isVatRegistered } from "@/lib/accounting/vat-registration";
 import { creditNoteDetail } from "@/lib/accounting/credit-notes";
 import { serializeCreditNote, serializeInvoiceRow } from "@/lib/accounting/serialize";
 import { creditNoteFormOptions } from "../form-options";
@@ -52,6 +53,7 @@ export default async function CreditNotePage({ params }: { params: Promise<{ id:
       openInvoices={openInvoices.map((i) => ({ id: i.id, number: i.number, amountDue: i.amountDue }))}
       canEdit={hasPermission(session, "books:post")}
       canApprove={hasPermission(session, "books:approve")}
+      showVatCodes={await isVatRegistered()}
     />
   );
 }

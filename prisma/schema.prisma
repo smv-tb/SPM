@@ -311,7 +311,7 @@ model JournalLine {
   /// Exactly one of debit/credit is non-zero (CHECK constraint).
   debit       Decimal @default(0) @db.Decimal(14, 2)
   credit      Decimal @default(0) @db.Decimal(14, 2)
-  /// Unused until VAT registration; present so enabling VAT needs no rewrite.
+  /// The VAT treatment, set by document postings (and free on manual journals); read by the VAT return.
   vatCode     String?
   /// Tracking dimensions. Deliberately no foreign keys: posted lines are
   /// immutable, so deleting a project/phase/milestone must not need to touch them.
@@ -435,6 +435,8 @@ model Invoice {
   taxId         String?
 
   subtotal Decimal @default(0) @db.Decimal(14, 2)
+  /// VAT charged on the document (none under the reverse charge); total = subtotal + vatTotal.
+  vatTotal Decimal @default(0) @db.Decimal(14, 2)
   total    Decimal @default(0) @db.Decimal(14, 2)
 
   /// Tracking dimension carried onto the journal lines. No foreign key, for
@@ -485,8 +487,10 @@ model InvoiceLine {
   unitPrice       Decimal @db.Decimal(14, 2)
   /// quantity × unitPrice rounded half away from zero; a CHECK repeats it.
   amount          Decimal @db.Decimal(14, 2)
-  /// Unused until VAT registration; present so enabling VAT needs no rewrite.
+  /// A code from src/lib/accounting/vat-codes.ts: required on approval once VAT registered, refused before.
   vatCode         String?
+  /// VAT on the net amount, worked out at line level (lineVatPence); checked by a CHECK.
+  vatAmount       Decimal @default(0) @db.Decimal(14, 2)
   /// Where approval credits this line. Null falls back to 4000 Sales.
   incomeAccountId String?
 
@@ -531,6 +535,8 @@ model CreditNote {
   taxId         String?
 
   subtotal Decimal @default(0) @db.Decimal(14, 2)
+  /// VAT charged on the document (none under the reverse charge); total = subtotal + vatTotal.
+  vatTotal Decimal @default(0) @db.Decimal(14, 2)
   total    Decimal @default(0) @db.Decimal(14, 2)
 
   /// Tracking dimension, as on invoices. No foreign key.
@@ -571,6 +577,8 @@ model CreditNoteLine {
   /// quantity × unitPrice rounded half away from zero; a CHECK repeats it.
   amount          Decimal @db.Decimal(14, 2)
   vatCode         String?
+  /// VAT on the net amount, worked out at line level (lineVatPence); checked by a CHECK.
+  vatAmount       Decimal @default(0) @db.Decimal(14, 2)
   /// The income account approval debits. Null falls back to 4000 Sales.
   incomeAccountId String?
 
@@ -727,6 +735,8 @@ model Bill {
   supplierName      String
 
   subtotal Decimal @default(0) @db.Decimal(14, 2)
+  /// VAT charged on the document (none under the reverse charge); total = subtotal + vatTotal.
+  vatTotal Decimal @default(0) @db.Decimal(14, 2)
   total    Decimal @default(0) @db.Decimal(14, 2)
 
   /// Tracking dimension carried onto the journal lines. No foreign key.
@@ -763,8 +773,10 @@ model BillLine {
   unitPrice   Decimal @db.Decimal(14, 2)
   /// quantity × unitPrice rounded half away from zero; a CHECK repeats it.
   amount      Decimal @db.Decimal(14, 2)
-  /// Unused until VAT registration; present so enabling VAT needs no rewrite.
+  /// A code from src/lib/accounting/vat-codes.ts: required on approval once VAT registered, refused before.
   vatCode     String?
+  /// VAT the supplier charged: ours, or theirs within a penny (supplierVatProblem).
+  vatAmount   Decimal @default(0) @db.Decimal(14, 2)
   /// Where approval debits this line: a live expense account, or an asset
   /// account that is not trade debtors or a bank (fixed assets, prepayments).
   /// May be empty on a draft; approval needs one on every line.
@@ -872,11 +884,11 @@ enum BankAccountKind {
 }
 
 model BankAccount {
-  id               String   @id @default(uuid())
+  id               String          @id @default(uuid())
   name             String
   /// Fixed once set (trigger): statements and matches were made against it.
   kind             BankAccountKind @default(BANK)
-  ledgerAccountId  String   @unique
+  ledgerAccountId  String          @unique
   /// Six digits, no dashes: "309950". Null on a credit card.
   sortCode         String?
   /// Eight digits, **sealed** (`v1.<keyId>…`, see src/lib/accounting/bank-numbers.ts); a row
@@ -888,13 +900,13 @@ model BankAccount {
   cardLastFour     String?
   /// Keyed blind index of sort code + number (`<keyId>:<hex>`): what "no duplicate account"
   /// is enforced on, since two encryptions of one number never match. Null on legacy rows.
-  accountNumberIdx String?  @unique
+  accountNumberIdx String?         @unique
   /// How to read this bank's statement files: column names, date and number
   /// format. Saved from the last successful import; null uses the Lloyds layout.
   importProfile    Json?
-  isArchived       Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  isArchived       Boolean         @default(false)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
 
   ledgerAccount   LedgerAccount        @relation(fields: [ledgerAccountId], references: [id], onDelete: Restrict)
   imports         StatementImport[]

@@ -24,7 +24,8 @@ import {
   cleanAttachmentName,
   sniffAttachmentType,
 } from "./bill-attachment";
-import { accountIdForCode, userId } from "./invoices";
+import { accountIdForCode, assertStoredFigures, userId } from "./invoices";
+import { isVatRegistered } from "./vat-registration";
 import { postNewJournal, reverseJournal } from "./posting";
 import { settledByBill } from "./supplier-payments";
 import { dueDateFrom, fromMilli, toMilli } from "./sales";
@@ -144,6 +145,7 @@ function lineRows(lines: ReturnType<typeof priceBill>["lines"]) {
     unitPrice: fromPence(line.unitPrice),
     amount: fromPence(line.amount),
     vatCode: line.vatCode ?? null,
+    vatAmount: fromPence(line.vatAmount),
     accountId: line.accountId || null,
   }));
 }
@@ -177,7 +179,10 @@ async function assertLineAccounts(tx: Tx, lines: BillLineInput[]) {
 async function billData(tx: Tx, input: BillInput, exceptId?: string) {
   const contact = await loadSupplier(tx, input.contactId);
   const dueDate = input.dueDate ?? dueDateFrom(input.issueDate, contact.paymentTermsDays);
-  throwIfProblems(validateBill({ lines: input.lines, issueDate: input.issueDate, dueDate }, "draft"), "saved");
+  throwIfProblems(
+    validateBill({ lines: input.lines, issueDate: input.issueDate, dueDate }, "draft", await isVatRegistered(tx)),
+    "saved"
+  );
   await assertLineAccounts(tx, input.lines);
   const supplierReference = input.supplierReference?.trim() || null;
   await assertReferenceFree(tx, contact.id, supplierReference, exceptId);
@@ -192,6 +197,7 @@ async function billData(tx: Tx, input: BillInput, exceptId?: string) {
     projectId: input.projectId ?? null,
     supplierName: contact.name,
     subtotal: fromPence(priced.subtotal),
+    vatTotal: fromPence(priced.vatTotal),
     total: fromPence(priced.total),
     lines: { create: lineRows(priced.lines) },
   };
@@ -248,7 +254,7 @@ export async function deleteDraftBill(tx: Tx, id: string, actor: AuditActor): Pr
 
 /**
  * Approval is the moment a bill reaches the books: it posts Dr each line's
- * account / Cr trade creditors on the bill date, after which the bill is fixed.
+ * account and VAT / Cr trade creditors on the bill date, after which the bill is fixed.
  */
 export async function approveBill(tx: Tx, id: string, actor: AuditActor) {
   const existing = await loadBill(tx, id);
@@ -263,11 +269,14 @@ export async function approveBill(tx: Tx, id: string, actor: AuditActor) {
     unitPrice: toPence(line.unitPrice),
     accountId: line.accountId,
     vatCode: line.vatCode,
+    // What the supplier charged, as saved: it may differ from ours by a penny.
+    vatAmount: toPence(line.vatAmount),
   }));
-  throwIfProblems(validateBill({ lines }, "approve"), "approved");
+  throwIfProblems(validateBill({ lines }, "approve", await isVatRegistered(tx)), "approved");
   await assertLineAccounts(tx, lines);
 
   const priced = priceBill(lines);
+  assertStoredFigures("Bill", existing, priced);
   const label = billLabel(existing);
   const journal = await postNewJournal(
     tx,
@@ -278,8 +287,16 @@ export async function approveBill(tx: Tx, id: string, actor: AuditActor) {
       sourceType: "SYSTEM",
       sourceId: `bill:${existing.id}`,
       lines: billPostingLines(
-        priced.lines.map((l) => ({ amount: l.amount, accountId: l.accountId as string })),
-        await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_CREDITORS)
+        priced.lines.map((l) => ({
+          amount: l.amount,
+          vatAmount: l.vatAmount,
+          vatCode: l.vatCode ?? null,
+          accountId: l.accountId as string,
+        })),
+        {
+          creditors: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.TRADE_CREDITORS),
+          vat: await accountIdForCode(tx, SYSTEM_ACCOUNT_CODES.VAT),
+        }
       ).map((line) => ({ ...line, description: existing.supplierName, projectId: existing.projectId })),
     },
     actor

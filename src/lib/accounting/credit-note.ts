@@ -6,7 +6,7 @@
 
 import { sumPence, type Pence } from "@/lib/money";
 import { AccountingError } from "./errors";
-import { invoicePostingLines, type InvoiceStatus } from "./invoice";
+import { invoicePostingLines, type DocumentPostingLine, type InvoiceStatus } from "./invoice";
 
 export const CREDIT_NOTE_STATUSES = ["DRAFT", "APPROVED", "VOID"] as const;
 
@@ -37,16 +37,16 @@ export function assertCreditNoteTransition(from: CreditNoteStatus, to: CreditNot
 
 /**
  * The journal an approved credit note posts: the invoice's journal the other
- * way round. Each income account is debited (the sale is taken back) and
- * trade debtors is credited (the customer owes that much less).
+ * way round. Each income account is debited (the sale is taken back), the
+ * VAT account is debited with the VAT given back, and trade debtors is
+ * credited (the customer owes that much less).
  */
 export function creditNotePostingLines(
-  lines: { amount: Pence; incomeAccountId: string | null }[],
-  debtorsAccountId: string,
-  defaultIncomeAccountId: string
-): { accountId: string; debit: Pence; credit: Pence }[] {
-  return invoicePostingLines(lines, debtorsAccountId, defaultIncomeAccountId).map((line) => ({
-    accountId: line.accountId,
+  lines: Parameters<typeof invoicePostingLines>[0],
+  accounts: Parameters<typeof invoicePostingLines>[1]
+): DocumentPostingLine[] {
+  return invoicePostingLines(lines, accounts).map((line) => ({
+    ...line,
     debit: line.credit,
     credit: line.debit,
   }));

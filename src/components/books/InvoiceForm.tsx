@@ -10,6 +10,7 @@ import { clientFetch } from "@/lib/client-fetch";
 import { formatPence, fromPence, toPence } from "@/lib/money";
 import { calendarDateKey, toLedgerDate, ledgerDateKey } from "@/lib/accounting/dates";
 import { describePaymentTerms, dueDateFrom, lineAmountPence, toMilli } from "@/lib/accounting/sales";
+import { lineVatPence, vatCodesFor, vatTotalsByCode } from "@/lib/accounting/vat-codes";
 import { Plus, Trash2 } from "lucide-react";
 
 export interface InvoiceCustomer {
@@ -40,6 +41,7 @@ export interface InvoiceLineValue {
   quantity: string;
   unitPrice: string;
   incomeAccountId: string;
+  vatCode: string;
 }
 
 export interface ExistingInvoice {
@@ -61,6 +63,7 @@ export interface ExistingInvoice {
     quantity: string;
     unitPrice: number;
     incomeAccountId: string | null;
+    vatCode?: string | null;
   }[];
 }
 
@@ -85,6 +88,8 @@ interface Props {
   initialLines?: ExistingInvoice["lines"];
   /** Approving allocates the number and posts the sale: Admin only. */
   canApprove: boolean;
+  /** The company is VAT registered: lines offer a VAT code. */
+  showVatCodes?: boolean;
   onSaved: (id: string) => void;
   onCancel: () => void;
 }
@@ -95,6 +100,8 @@ interface Problem {
   line?: number;
 }
 
+const SALES_VAT_CODES = vatCodesFor("sales");
+
 const emptyLine = (): InvoiceLineValue => ({
   productId: "",
   code: "",
@@ -104,6 +111,7 @@ const emptyLine = (): InvoiceLineValue => ({
   quantity: "1",
   unitPrice: "",
   incomeAccountId: "",
+  vatCode: "",
 });
 
 /** Pence for the running total; unparseable text reads as zero until submit says so. */
@@ -125,6 +133,7 @@ function toLineValue(l: ExistingInvoice["lines"][number]): InvoiceLineValue {
     quantity: l.quantity,
     unitPrice: fromPence(l.unitPrice),
     incomeAccountId: l.incomeAccountId ?? "",
+    vatCode: l.vatCode ?? "",
   };
 }
 
@@ -136,6 +145,7 @@ export function InvoiceForm({
   creditFor = null,
   initialLines,
   canApprove,
+  showVatCodes = false,
   onSaved,
   onCancel,
 }: Props) {
@@ -155,7 +165,18 @@ export function InvoiceForm({
 
   const customer = customers.find((c) => c.id === contactId) ?? null;
   const termsDays = Number.isInteger(Number(terms)) && Number(terms) >= 0 ? Number(terms) : 0;
-  const total = useMemo(() => lines.reduce((sum, line) => sum + safeAmount(line), 0), [lines]);
+  // The same pricing the server applies: net per line, VAT per line, then totals.
+  const priced = useMemo(
+    () =>
+      lines.map((line) => {
+        const amount = safeAmount(line);
+        return { amount, vatAmount: lineVatPence(amount, line.vatCode || null), vatCode: line.vatCode || null };
+      }),
+    [lines]
+  );
+  const subtotal = priced.reduce((sum, l) => sum + l.amount, 0);
+  const vatRows = vatTotalsByCode(priced);
+  const total = subtotal + priced.reduce((sum, l) => sum + l.vatAmount, 0);
 
   const dueDate = useMemo(() => {
     try {
@@ -216,6 +237,8 @@ export function InvoiceForm({
         quantity: line.quantity.trim() || "0",
         unitPrice: line.unitPrice.trim() || "0",
         incomeAccountId: line.incomeAccountId || null,
+        // Sent even when the picker is hidden, so editing never drops a code.
+        vatCode: line.vatCode || null,
       })),
       approve,
     };
@@ -396,12 +419,30 @@ export function InvoiceForm({
               </div>
             </div>
 
-            <Input
-              aria-label={`Description for line ${index + 1}`}
-              placeholder="Description (optional)"
-              value={line.description}
-              onChange={(e) => update(index, { description: e.target.value })}
-            />
+            <div className={showVatCodes ? "grid grid-cols-1 md:grid-cols-12 gap-2" : undefined}>
+              <Input
+                className={showVatCodes ? "md:col-span-8" : undefined}
+                aria-label={`Description for line ${index + 1}`}
+                placeholder="Description (optional)"
+                value={line.description}
+                onChange={(e) => update(index, { description: e.target.value })}
+              />
+              {showVatCodes && (
+                <Select
+                  className="md:col-span-4"
+                  aria-label={`VAT code for line ${index + 1}`}
+                  value={line.vatCode}
+                  onChange={(e) => update(index, { vatCode: e.target.value })}
+                >
+                  <option value="">No VAT code</option>
+                  {SALES_VAT_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </div>
 
             {problemFor(index).map((p) => (
               <p key={p.code} className="text-sm text-red-600">
@@ -440,8 +481,16 @@ export function InvoiceForm({
         <div className="rounded-lg border border-border p-4 space-y-1 text-sm self-start">
           <div className="flex justify-between">
             <span className="text-muted-foreground">Subtotal</span>
-            <span className="tabular-nums">{formatPence(total)}</span>
+            <span className="tabular-nums">{formatPence(subtotal)}</span>
           </div>
+          {vatRows
+            .filter((row) => row.vat !== 0)
+            .map((row) => (
+              <div key={row.code} className="flex justify-between">
+                <span className="text-muted-foreground">VAT {row.rateBp / 100}% on {formatPence(row.net)}</span>
+                <span className="tabular-nums">{formatPence(row.vat)}</span>
+              </div>
+            ))}
           <div className="flex justify-between font-semibold text-base">
             <span>{isCredit ? "Total credit" : "Total"}</span>
             <span className="tabular-nums">{formatPence(total)}</span>
@@ -455,7 +504,11 @@ export function InvoiceForm({
             </p>
           )}
           <p className="text-xs text-muted-foreground pt-1">
-            No VAT: the company is not VAT registered.
+            {showVatCodes
+              ? vatRows.some((row) => row.reverseCharge)
+                ? "Reverse charge lines carry no VAT: the customer accounts for it."
+                : "VAT is worked out on each line from its code."
+              : "No VAT: the company is not VAT registered."}
           </p>
         </div>
       </div>

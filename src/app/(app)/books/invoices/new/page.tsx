@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
+import { isVatRegistered } from "@/lib/accounting/vat-registration";
 import { toPence } from "@/lib/money";
 import { NewInvoiceClient } from "./new-invoice-client";
 
@@ -39,6 +40,7 @@ export default async function NewInvoicePage() {
         incomeAccountId: p.incomeAccountId,
       }))}
       canApprove={hasPermission(session, "books:approve")}
+      showVatCodes={await isVatRegistered()}
     />
   );
 }

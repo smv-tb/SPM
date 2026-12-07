@@ -13,24 +13,26 @@ import { toPence } from "@/lib/money";
 
 describe("creditNotePostingLines", () => {
   const lines = [
-    { amount: toPence("250.00"), incomeAccountId: null },
-    { amount: toPence("100.00"), incomeAccountId: "consulting" },
-    { amount: toPence("50.00"), incomeAccountId: null },
+    { amount: toPence("250.00"), vatAmount: toPence("50.00"), vatCode: "S20", incomeAccountId: null },
+    { amount: toPence("100.00"), vatAmount: 0, vatCode: null, incomeAccountId: "consulting" },
+    { amount: toPence("50.00"), vatAmount: toPence("10.00"), vatCode: "S20", incomeAccountId: null },
   ];
+  const accounts = { debtors: "debtors", defaultIncome: "sales", vat: "vat" };
 
-  it("debits income and credits debtors — the invoice's journal the other way round", () => {
-    expect(creditNotePostingLines(lines, "debtors", "sales")).toEqual([
-      { accountId: "debtors", debit: 0, credit: 40000 },
-      { accountId: "sales", debit: 30000, credit: 0 },
-      { accountId: "consulting", debit: 10000, credit: 0 },
+  it("debits income and VAT and credits debtors — the invoice's journal the other way round", () => {
+    expect(creditNotePostingLines(lines, accounts)).toEqual([
+      { accountId: "debtors", debit: 0, credit: 46000, vatCode: null },
+      { accountId: "sales", debit: 30000, credit: 0, vatCode: "S20" },
+      { accountId: "consulting", debit: 10000, credit: 0, vatCode: null },
+      { accountId: "vat", debit: 6000, credit: 0, vatCode: "S20" },
     ]);
   });
 
   it("nets an invoice and its full credit note to zero on every account", () => {
     const net = new Map<string, number>();
     for (const l of [
-      ...invoicePostingLines(lines, "debtors", "sales"),
-      ...creditNotePostingLines(lines, "debtors", "sales"),
+      ...invoicePostingLines(lines, accounts),
+      ...creditNotePostingLines(lines, accounts),
     ]) {
       net.set(l.accountId, (net.get(l.accountId) ?? 0) + l.debit - l.credit);
     }
@@ -38,7 +40,7 @@ describe("creditNotePostingLines", () => {
   });
 
   it("balances", () => {
-    const posted = creditNotePostingLines(lines, "debtors", "sales");
+    const posted = creditNotePostingLines(lines, accounts);
     const debit = posted.reduce((s, l) => s + l.debit, 0);
     const credit = posted.reduce((s, l) => s + l.credit, 0);
     expect(debit).toBe(credit);
@@ -109,7 +111,7 @@ describe("allocationAmount", () => {
 
 describe("validateInvoice for a credit note", () => {
   it("names the document it is checking", () => {
-    const problems = validateInvoice({ lines: [] }, "approve", "credit note");
+    const problems = validateInvoice({ lines: [] }, "approve", "credit note", false);
     expect(problems.map((p) => p.message)).toContain("A credit note needs at least one line");
   });
 
@@ -117,7 +119,8 @@ describe("validateInvoice for a credit note", () => {
     const problems = validateInvoice(
       { lines: [{ name: "x", unit: "day", quantity: toMilli("0"), unitPrice: 100 }] },
       "draft",
-      "credit note"
+      "credit note",
+      false
     );
     expect(problems[0].message).toBe("A quantity must be more than zero");
   });

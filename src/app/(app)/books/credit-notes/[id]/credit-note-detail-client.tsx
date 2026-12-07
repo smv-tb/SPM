@@ -26,6 +26,7 @@ import type { SerializedCreditNote } from "@/lib/accounting/serialize";
 import { CREDIT_NOTE_STATUS_VARIANT } from "../credit-notes-client";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { RefundDialog } from "@/components/books/PaymentDialogs";
+import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
 
 interface OpenInvoice {
   id: string;
@@ -42,6 +43,7 @@ interface Props {
   bankAccounts: BankAccountOption[];
   canEdit: boolean;
   canApprove: boolean;
+  showVatCodes: boolean;
 }
 
 export function CreditNoteDetailClient({
@@ -52,6 +54,7 @@ export function CreditNoteDetailClient({
   bankAccounts,
   canEdit,
   canApprove,
+  showVatCodes,
 }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -106,6 +109,7 @@ export function CreditNoteDetailClient({
                 customers={customers}
                 products={products}
                 canApprove={canApprove}
+                showVatCodes={showVatCodes}
                 invoice={{
                   id: note.id,
                   contactId: note.contactId,
@@ -220,6 +224,7 @@ export function CreditNoteDetailClient({
                         {line.description && (
                           <span className="block text-xs text-muted-foreground">{line.description}</span>
                         )}
+                        <LineVatNote line={line} />
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{line.quantity}</td>
                       <td className="px-3 py-3 text-right tabular-nums">
@@ -231,6 +236,7 @@ export function CreditNoteDetailClient({
                   ))}
                 </tbody>
                 <tfoot className="border-t border-border">
+                  <VatTotalRows lines={note.lines ?? []} subtotal={note.subtotal} labelSpan={3} />
                   <tr>
                     <td className="px-5 py-3 font-semibold" colSpan={3}>
                       Total credit

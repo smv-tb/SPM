@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
+import { isVatRegistered } from "@/lib/accounting/vat-registration";
 import { serializeBill } from "@/lib/accounting/serialize";
 import { billDetail } from "@/lib/accounting/bills";
 import { loadBillFormOptions } from "@/lib/accounting/bill-options";
@@ -35,6 +36,7 @@ export default async function BillPage({ params }: { params: Promise<{ id: strin
       bankAccounts={bankAccounts}
       canEdit={hasPermission(session, "books:post")}
       canApprove={hasPermission(session, "books:approve")}
+      showVatCodes={await isVatRegistered()}
     />
   );
 }

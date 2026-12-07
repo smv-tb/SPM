@@ -5,6 +5,7 @@ import { AccountingError, type JournalProblem, type RuleProblem } from "./errors
 import type { JournalLineDraft } from "./journal";
 import type { InvoiceLineInput } from "./invoice";
 import { toMilli } from "./sales";
+import { normaliseVatCode } from "./vat-codes";
 
 /**
  * Converts submitted journal lines into the integer-pence drafts the posting
@@ -89,7 +90,7 @@ export function toInvoiceLines(lines: InvoiceLineRequest[]): InvoiceLineInput[] 
       unitPrice,
       productId: line.productId ?? null,
       incomeAccountId: line.incomeAccountId ?? null,
-      vatCode: line.vatCode ?? null,
+      vatCode: normaliseVatCode(line.vatCode),
     };
   });
 
@@ -125,12 +126,26 @@ export function toBillLines(lines: BillLineRequest[]): BillLineInput[] {
         line: at,
       });
     }
+    // Blank means "work it out"; a figure is the supplier's, checked by validateBill.
+    let vatAmount: number | null = null;
+    if (line.vatAmount != null && String(line.vatAmount).trim() !== "") {
+      try {
+        vatAmount = toPence(line.vatAmount);
+      } catch (error) {
+        problems.push({
+          code: "INVALID_AMOUNT",
+          message: error instanceof MoneyError ? error.message : "Invalid VAT",
+          line: at,
+        });
+      }
+    }
     return {
       description: line.description,
       quantity,
       unitPrice,
       accountId: line.accountId ?? null,
-      vatCode: line.vatCode ?? null,
+      vatCode: normaliseVatCode(line.vatCode),
+      vatAmount,
     };
   });
 
