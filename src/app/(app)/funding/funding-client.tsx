@@ -5,8 +5,8 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useState, useMemo, useEffect } from "react";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select-native";
+import { FilterBar, FilterClear, FilterMenu, FilterSearch } from "@/components/ui/filter-bar";
+import { countBy, enumOptions } from "@/lib/filter-options";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { FundingModal } from "@/components/modals/FundingModal";
 import { FundingKanbanBoard, type FundingForecast } from "@/components/funding/FundingKanbanBoard";
@@ -15,7 +15,7 @@ import { FundingAnalyticsSection } from "@/components/funding/FundingAnalyticsSe
 import { PanelErrorBoundary } from "@/components/ui/panel-error-boundary";
 import type { FundingStage } from "@/lib/funding";
 import { formatCurrency } from "@/lib/utils";
-import { Plus, Download, Banknote, Search, LayoutGrid, List, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, Download, Banknote, LayoutGrid, List, ChevronDown, ChevronRight } from "lucide-react";
 import { downloadCSV } from "@/lib/export-csv";
 import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
@@ -23,6 +23,7 @@ import { useCustomFieldColumns } from "@/components/ui/custom-field-columns";
 import { FundingSectionTable } from "./FundingSectionTable";
 import {
   FUNDING_CSV_COLUMNS, ALL_FUNDING_TYPES, ALL_SECTIONS, VERIFIED_OPTIONS, typeLabel,
+  NO_FUNDING_FILTERS, hasFundingFilters, type FundingFilters,
   describeFailure, fundingAccessors, fetchAllFundingRecords,
   filterFundingRecords, splitFundingSections, fundingTotals,
 } from "./funding-helpers";
@@ -53,10 +54,9 @@ export function FundingClient({ initialRecords, projectId, phases = [], canEditP
   const summaryHidden = view === "pipeline" && !summaryOpen;
 
   // Filter + sort state
-  const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState("");
-  const [filterSection, setFilterSection] = useState("");
-  const [filterVerified, setFilterVerified] = useState("");
+  const [filters, setFilters] = useState<FundingFilters>(NO_FUNDING_FILTERS);
+  const setFilter = <K extends keyof FundingFilters>(key: K) => (value: FundingFilters[K]) =>
+    setFilters(prev => ({ ...prev, [key]: value }));
   const { sortKey, sortDir, toggleSort } = useSort("smartvie:sort:funding", "date", "desc");
 
   useEffect(() => {
@@ -116,17 +116,26 @@ export function FundingClient({ initialRecords, projectId, phases = [], canEditP
 
   const filteredRecords = useMemo(
     () => sortItems(
-      filterFundingRecords(records, { search, type: filterType, section: filterSection, verified: filterVerified }),
+      filterFundingRecords(records, filters),
       fundingAccessors, sortKey, sortDir,
     ),
-    [records, search, filterType, filterSection, filterVerified, sortKey, sortDir]
+    [records, filters, sortKey, sortDir]
   );
+
+  const filterOptions = useMemo(() => {
+    const byVerified = countBy(records, r => String(!!r.verified));
+    return {
+      type: enumOptions(ALL_FUNDING_TYPES, countBy(records, r => r.type), t => typeLabel[t] ?? t),
+      section: enumOptions(ALL_SECTIONS, countBy(records, r => r.section)),
+      verified: VERIFIED_OPTIONS.map(o => ({ ...o, count: byVerified.get(o.value) ?? 0 })),
+    };
+  }, [records]);
 
   const sections = useMemo(() => splitFundingSections(filteredRecords), [filteredRecords]);
 
   const totals = useMemo(() => fundingTotals(filteredRecords, sections), [filteredRecords, sections]);
 
-  const hasFilters = search || filterType || filterSection || filterVerified;
+  const hasFilters = hasFundingFilters(filters);
 
   async function handleDelete(id: string, fundId: string) {
     if (!await confirmDialog(`Delete funding record ${fundId}?`)) return;
@@ -303,33 +312,19 @@ export function FundingClient({ initialRecords, projectId, phases = [], canEditP
         </>)}
 
         {/* Filter toolbar */}
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Search fund name, source, type…"
-              className="pl-9"
-            />
-          </div>
-          <Select value={filterType} onChange={e => setFilterType(e.target.value)} className="w-32">
-            <option value="">All Types</option>
-            {ALL_FUNDING_TYPES.filter(Boolean).map(t => <option key={t} value={t}>{typeLabel[t] ?? t}</option>)}
-          </Select>
-          <Select value={filterSection} onChange={e => setFilterSection(e.target.value)} className="w-36">
-            <option value="">All Sections</option>
-            {ALL_SECTIONS.filter(Boolean).map(s => <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase()}</option>)}
-          </Select>
-          <Select value={filterVerified} onChange={e => setFilterVerified(e.target.value)} className="w-32">
-            {VERIFIED_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setFilterType(""); setFilterSection(""); setFilterVerified(""); }}>
-              Clear
-            </Button>
-          )}
-        </div>
+        <FilterBar aria-label="Filter funding records">
+          <FilterSearch label="Search funding" placeholder="Fund, source or type" value={filters.search} onChange={setFilter("search")} />
+          <FilterMenu label="Type" options={filterOptions.type} selected={filters.type} onChange={setFilter("type")} />
+          <FilterMenu label="Section" options={filterOptions.section} selected={filters.section} onChange={setFilter("section")} />
+          <FilterMenu
+            label="Verification"
+            single
+            options={filterOptions.verified}
+            selected={filters.verified ? [filters.verified] : []}
+            onChange={v => setFilter("verified")(v[0] ?? "")}
+          />
+          <FilterClear show={hasFilters} onClear={() => setFilters(NO_FUNDING_FILTERS)} />
+        </FilterBar>
 
         {view === "pipeline" ? (
           sections.PIPELINE.length === 0 ? (

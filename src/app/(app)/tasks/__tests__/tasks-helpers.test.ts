@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   filterTasks,
+  hasTaskFilters,
+  NO_TASK_FILTERS as none,
   groupTasksByMilestone,
   taskBudgetTotals,
   normaliseTaskMoney,
@@ -8,7 +10,6 @@ import {
   toTaskCsvRows,
 } from "../tasks-helpers";
 
-const none = { search: "", status: "", milestone: "", priority: "", tag: "" };
 const m1 = { id: "m1", code: "M1", title: "First" };
 const m2 = { id: "m2", code: "M2", title: "Second" };
 const tasks = [
@@ -23,9 +24,18 @@ describe("filterTasks", () => {
     expect(filterTasks(tasks, { ...none, search: "t-2" }).map(t => t.id)).toEqual(["b"]);
   });
   it("combines status, milestone, priority and tag", () => {
-    expect(filterTasks(tasks, { ...none, status: "BACKLOG", milestone: "m1" }).map(t => t.id)).toEqual(["c"]);
-    expect(filterTasks(tasks, { ...none, priority: "HIGH" }).map(t => t.id)).toEqual(["a"]);
-    expect(filterTasks(tasks, { ...none, tag: "#Ops" }).map(t => t.id)).toEqual(["a"]);
+    expect(filterTasks(tasks, { ...none, status: ["BACKLOG"], milestone: ["m1"] }).map(t => t.id)).toEqual(["c"]);
+    expect(filterTasks(tasks, { ...none, priority: ["HIGH"] }).map(t => t.id)).toEqual(["a"]);
+    expect(filterTasks(tasks, { ...none, tag: ["#Ops"] }).map(t => t.id)).toEqual(["a"]);
+  });
+  it("accepts any of several values within one filter", () => {
+    expect(filterTasks(tasks, { ...none, status: ["DONE", "BACKLOG"], milestone: ["m1"] }).map(t => t.id)).toEqual(["a", "c"]);
+    expect(filterTasks(tasks, { ...none, tag: ["#Ops", "#Missing"] }).map(t => t.id)).toEqual(["a"]);
+  });
+  it("knows when any filter is set", () => {
+    expect(hasTaskFilters(none)).toBe(false);
+    expect(hasTaskFilters({ ...none, search: "  " })).toBe(false);
+    expect(hasTaskFilters({ ...none, priority: ["LOW"] })).toBe(true);
   });
 });
 

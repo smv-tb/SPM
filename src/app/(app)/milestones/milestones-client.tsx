@@ -7,8 +7,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select-native";
+import { FilterBar, FilterClear, FilterMenu, FilterSearch } from "@/components/ui/filter-bar";
+import { countBy, enumOptions, priorityLabel, inFilter } from "@/lib/filter-options";
 import { Card } from "@/components/ui/card";
 import { StatusBadge, PriorityBadge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -16,7 +16,7 @@ import { MilestoneModal } from "@/components/modals/MilestoneModal";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatCurrency, formatDate, daysUntil } from "@/lib/utils";
 import { useCustomFieldColumns } from "@/components/ui/custom-field-columns";
-import { Plus, ChevronRight, Pencil, Trash2, Milestone, Search, ArrowUpDown } from "lucide-react";
+import { Plus, ChevronRight, Pencil, Trash2, Milestone, ArrowUpDown } from "lucide-react";
 import { toast } from "sonner";
 import { clientFetch } from "@/lib/client-fetch";
 
@@ -30,10 +30,10 @@ interface Props {
 const ALL_MILESTONE_STATUSES = ["", "NOT_STARTED", "IN_PROGRESS", "COMPLETE", "BLOCKED", "ON_HOLD"];
 const ALL_MILESTONE_PRIORITIES = ["", "HIGH", "MED", "LOW"];
 const SORT_OPTIONS = [
-  { value: "dueDate-asc", label: "Due Date ↑" },
-  { value: "dueDate-desc", label: "Due Date ↓" },
-  { value: "startDate-asc", label: "Start Date ↑" },
-  { value: "startDate-desc", label: "Start Date ↓" },
+  { value: "dueDate-asc", label: "Due date ↑" },
+  { value: "dueDate-desc", label: "Due date ↓" },
+  { value: "startDate-asc", label: "Start date ↑" },
+  { value: "startDate-desc", label: "Start date ↓" },
   { value: "title-asc", label: "Title A–Z" },
   { value: "title-desc", label: "Title Z–A" },
 ];
@@ -44,8 +44,8 @@ export function MilestonesClient({ milestones, allMilestones, phases, projectId 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingMs, setEditingMs] = useState<any | null>(null);
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-  const [filterPriority, setFilterPriority] = useState("");
+  const [filterStatus, setFilterStatus] = useState<string[]>([]);
+  const [filterPriority, setFilterPriority] = useState<string[]>([]);
   const [sortValue, setSortValue] = useState("dueDate-asc");
 
   const filteredMilestones = useMemo(() => {
@@ -58,8 +58,8 @@ export function MilestonesClient({ milestones, allMilestones, phases, projectId 
           !m.description?.toLowerCase().includes(q)
         ) return false;
       }
-      if (filterStatus && m.status !== filterStatus) return false;
-      if (filterPriority && m.priority !== filterPriority) return false;
+      if (!inFilter(filterStatus, m.status)) return false;
+      if (!inFilter(filterPriority, m.priority)) return false;
       return true;
     });
 
@@ -89,7 +89,13 @@ export function MilestonesClient({ milestones, allMilestones, phases, projectId 
     return result;
   }, [milestones, search, filterStatus, filterPriority, sortValue]);
 
-  const hasFilters = search || filterStatus || filterPriority;
+  const hasFilters = !!search.trim() || filterStatus.length > 0 || filterPriority.length > 0;
+
+  const statusOptions = useMemo(() => enumOptions(ALL_MILESTONE_STATUSES, countBy(milestones, m => m.status)), [milestones]);
+  const priorityOptions = useMemo(
+    () => enumOptions(ALL_MILESTONE_PRIORITIES, countBy(milestones, m => m.priority), priorityLabel),
+    [milestones],
+  );
 
   function handleSaved() {
     cf.reload();
@@ -124,36 +130,20 @@ export function MilestonesClient({ milestones, allMilestones, phases, projectId 
 
       <main className="flex-1 overflow-auto p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 flex-1">
-            <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Search milestones…"
-                className="pl-9"
-              />
-            </div>
-            <Select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="w-36">
-              <option value="">All Status</option>
-              {ALL_MILESTONE_STATUSES.filter(Boolean).map(s => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
-            </Select>
-            <Select value={filterPriority} onChange={e => setFilterPriority(e.target.value)} className="w-32">
-              <option value="">All Priority</option>
-              {ALL_MILESTONE_PRIORITIES.filter(Boolean).map(p => <option key={p} value={p}>{p}</option>)}
-            </Select>
-            <div className="flex items-center gap-1">
-              <ArrowUpDown className="w-4 h-4 text-muted-foreground" />
-              <Select value={sortValue} onChange={e => setSortValue(e.target.value)} className="w-36">
-                {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </Select>
-            </div>
-            {hasFilters && (
-              <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setFilterStatus(""); setFilterPriority(""); }}>
-                Clear
-              </Button>
-            )}
-          </div>
+          <FilterBar aria-label="Filter milestones" className="flex-1">
+            <FilterSearch label="Search milestones" value={search} onChange={setSearch} />
+            <FilterMenu label="Status" options={statusOptions} selected={filterStatus} onChange={setFilterStatus} />
+            <FilterMenu label="Priority" options={priorityOptions} selected={filterPriority} onChange={setFilterPriority} />
+            <FilterMenu
+              label="Sort"
+              icon={ArrowUpDown}
+              required
+              options={SORT_OPTIONS}
+              selected={[sortValue]}
+              onChange={v => v[0] && setSortValue(v[0])}
+            />
+            <FilterClear show={hasFilters} onClear={() => { setSearch(""); setFilterStatus([]); setFilterPriority([]); }} />
+          </FilterBar>
           <Button onClick={() => { setEditingMs(null); setModalOpen(true); }} className="shrink-0">
             <Plus className="w-4 h-4 mr-1" /> New Milestone
           </Button>

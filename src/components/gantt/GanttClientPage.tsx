@@ -5,6 +5,8 @@ import { GanttChart } from "./GanttChart";
 import { TaskModal } from "@/components/modals/TaskModal";
 import { useRouter } from "next/navigation";
 import { clientFetch } from "@/lib/client-fetch";
+import { FilterBar, FilterClear, FilterMenu, FilterToggle } from "@/components/ui/filter-bar";
+import { countBy, inFilter } from "@/lib/filter-options";
 
 interface GanttClientPageProps {
   tasks: any[];
@@ -18,7 +20,7 @@ interface GanttClientPageProps {
 export function GanttClientPage({ tasks, milestones, resources, costCategories, tags, projectId }: GanttClientPageProps) {
   const [selectedTask, setSelectedTask] = useState<any | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedMilestone, setSelectedMilestone] = useState<string>("");
+  const [selectedMilestones, setSelectedMilestones] = useState<string[]>([]);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [showRequiredOnly, setShowRequiredOnly] = useState(false);
   const router = useRouter();
@@ -45,19 +47,21 @@ export function GanttClientPage({ tasks, milestones, resources, costCategories, 
     }
   };
 
-  const allTags = useMemo(() => {
-    const tags = new Set<string>();
-    deferredTasks.forEach((t: any) => {
-      const tag = t.taskTags?.[0]?.tag?.name;
-      if (tag) tags.add(tag);
-    });
-    return Array.from(tags).sort();
-  }, [deferredTasks]);
+  // The chart colours a bar by its first tag, so that is the tag filtered on.
+  const filterOptions = useMemo(() => {
+    const byTag = countBy(deferredTasks, (t: any) => t.taskTags?.[0]?.tag?.name);
+    const byMilestone = countBy(deferredTasks, (t: any) => t.milestone?.code);
+    const colour = new Map(tags.map(t => [t.name, t.color]));
+    return {
+      milestone: milestones.map(m => ({ value: m.code, label: `${m.code} · ${m.title}`, count: byMilestone.get(m.code) ?? 0 })),
+      tag: Array.from(byTag.keys()).sort().map(name => ({ value: name, label: name, color: colour.get(name), count: byTag.get(name) })),
+    };
+  }, [deferredTasks, milestones, tags]);
 
   const formattedTasks = useMemo(() => {
     return deferredTasks
       .filter((t: any) => {
-        if (selectedMilestone && t.milestone?.code !== selectedMilestone) return false;
+        if (!inFilter(selectedMilestones, t.milestone?.code)) return false;
         if (selectedTags.length > 0) {
           const tag = t.taskTags?.[0]?.tag?.name;
           if (!tag || !selectedTags.includes(tag)) return false;
@@ -76,7 +80,7 @@ export function GanttClientPage({ tasks, milestones, resources, costCategories, 
         tag: t.taskTags?.[0]?.tag?.name ?? null,
         isRequired: t.isRequired ?? false,
       }));
-  }, [deferredTasks, selectedMilestone, selectedTags, showRequiredOnly]);
+  }, [deferredTasks, selectedMilestones, selectedTags, showRequiredOnly]);
 
   const handleTaskClick = (task: any) => {
     const fullTask = tasks.find((t) => t.id === task.id);
@@ -91,71 +95,25 @@ export function GanttClientPage({ tasks, milestones, resources, costCategories, 
     router.refresh();
   };
 
-  const toggleTag = (tag: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
-  };
+  const hasFilters = selectedMilestones.length > 0 || selectedTags.length > 0 || showRequiredOnly;
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-medium text-muted-foreground">Milestone:</label>
-          <select
-            value={selectedMilestone}
-            onChange={(e) => setSelectedMilestone(e.target.value)}
-            className="text-xs border border-border rounded-md px-2 py-1.5 bg-card"
-          >
-            <option value="">All Milestones</option>
-            {milestones.map((m) => (
-              <option key={m.id} value={m.code}>{m.code}</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-medium text-muted-foreground">Tags:</label>
-          <div className="flex flex-wrap gap-1">
-            {allTags.map((tag) => (
-              <button
-                key={tag}
-                onClick={() => toggleTag(tag)}
-                className={`text-xs px-2 py-1 rounded-full border transition-colors ${
-                  selectedTags.includes(tag)
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-card text-muted-foreground border-border hover:border-input"
-                }`}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground cursor-pointer">
-          <input
-            type="checkbox"
-            checked={showRequiredOnly}
-            onChange={(e) => setShowRequiredOnly(e.target.checked)}
-            className="rounded border-border"
-          />
-          Required only
-        </label>
-
-        {(selectedMilestone || selectedTags.length > 0 || showRequiredOnly) && (
-          <button
-            onClick={() => {
-              setSelectedMilestone("");
-              setSelectedTags([]);
-              setShowRequiredOnly(false);
-            }}
-            className="text-xs text-muted-foreground hover:text-foreground underline"
-          >
-            Clear filters
-          </button>
+      <FilterBar aria-label="Filter the timeline" className="mb-4">
+        <FilterMenu label="Milestone" options={filterOptions.milestone} selected={selectedMilestones} onChange={setSelectedMilestones} />
+        {filterOptions.tag.length > 0 && (
+          <FilterMenu label="Tag" options={filterOptions.tag} selected={selectedTags} onChange={setSelectedTags} />
         )}
-      </div>
+        <FilterToggle label="Required only" pressed={showRequiredOnly} onChange={setShowRequiredOnly} />
+        <FilterClear
+          show={hasFilters}
+          onClear={() => {
+            setSelectedMilestones([]);
+            setSelectedTags([]);
+            setShowRequiredOnly(false);
+          }}
+        />
+      </FilterBar>
 
       <GanttChart tasks={formattedTasks} onTaskClick={handleTaskClick} onTaskUpdate={handleTaskUpdate} />
       <TaskModal

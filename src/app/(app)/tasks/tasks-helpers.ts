@@ -1,4 +1,5 @@
 import type { Accessor } from "@/hooks/use-sortable-data";
+import { inFilter } from "@/lib/filter-options";
 
 export const ALL_STATUSES = ["", "BACKLOG", "IN_PROGRESS", "DONE", "BLOCKED", "ON_HOLD", "OVERDUE"];
 export const ALL_PRIORITIES = ["", "HIGH", "MED", "LOW"];
@@ -24,23 +25,36 @@ export const taskAccessors: Record<string, Accessor<any>> = {
   dueDate: t => t.dueDate ? new Date(t.dueDate) : null,
 };
 
+/** Each list filter is a set of accepted values; empty means "any". */
 export interface TaskFilters {
   search: string;
-  status: string;
-  milestone: string;
-  priority: string;
-  tag: string;
+  status: string[];
+  milestone: string[];
+  priority: string[];
+  /** Tag names; a task matches if it carries any of them. */
+  tag: string[];
+}
+
+export const NO_TASK_FILTERS: TaskFilters = { search: "", status: [], milestone: [], priority: [], tag: [] };
+
+export function tagNamesOf(t: any): string[] {
+  return (t.taskTags ?? []).map((tt: any) => tt.tag.name);
 }
 
 export function filterTasks(tasks: any[], f: TaskFilters): any[] {
+  const q = f.search.trim().toLowerCase();
   return tasks.filter(t => {
-    if (f.search && !t.title.toLowerCase().includes(f.search.toLowerCase()) && !t.code.toLowerCase().includes(f.search.toLowerCase())) return false;
-    if (f.status && t.status !== f.status) return false;
-    if (f.milestone && t.milestone?.id !== f.milestone) return false;
-    if (f.priority && t.priority !== f.priority) return false;
-    if (f.tag && !t.taskTags?.some((tt: any) => tt.tag.name === f.tag)) return false;
+    if (q && !t.title.toLowerCase().includes(q) && !t.code.toLowerCase().includes(q)) return false;
+    if (!inFilter(f.status, t.status)) return false;
+    if (!inFilter(f.milestone, t.milestone?.id)) return false;
+    if (!inFilter(f.priority, t.priority)) return false;
+    if (f.tag.length && !tagNamesOf(t).some(n => f.tag.includes(n))) return false;
     return true;
   });
+}
+
+export function hasTaskFilters(f: TaskFilters): boolean {
+  return !!f.search.trim() || f.status.length > 0 || f.milestone.length > 0 || f.priority.length > 0 || f.tag.length > 0;
 }
 
 export interface TaskGroup {

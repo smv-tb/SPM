@@ -6,8 +6,8 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select-native";
+import { FilterBar, FilterClear, FilterMenu, FilterSearch } from "@/components/ui/filter-bar";
+import { countBy, enumOptions, priorityLabel } from "@/lib/filter-options";
 import { TaskModal } from "@/components/modals/TaskModal";
 import { downloadCSV } from "@/lib/export-csv";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -16,13 +16,13 @@ import { useCustomFieldColumns } from "@/components/ui/custom-field-columns";
 import { BudgetSummary } from "./BudgetSummary";
 import { TaskGroupTable } from "./TaskGroupTable";
 import {
-  ALL_PRIORITIES, ALL_STATUSES, TASK_CSV_COLUMNS, filterTasks, groupTasksByMilestone,
-  normaliseTaskMoney, taskAccessors, taskBudgetTotals, toTaskCsvRows,
+  ALL_PRIORITIES, ALL_STATUSES, NO_TASK_FILTERS, TASK_CSV_COLUMNS, filterTasks, groupTasksByMilestone,
+  hasTaskFilters, normaliseTaskMoney, tagNamesOf, type TaskFilters, taskAccessors, taskBudgetTotals, toTaskCsvRows,
 } from "./tasks-helpers";
 import { useSort, sortItems } from "@/hooks/use-sortable-data";
 import { TaskKanbanBoard } from "@/components/tasks/TaskKanbanBoard";
 import { BOARD_STATUS_LABEL, statusMovePatch, type BoardStatus } from "./board-helpers";
-import { Plus, Search, Download, ListChecks, ChevronDown, ChevronRight, List, LayoutGrid } from "lucide-react";
+import { Plus, Download, ListChecks, ChevronDown, ChevronRight, List, LayoutGrid } from "lucide-react";
 
 const VIEW_STORAGE_KEY = "smartvie:tasks:view";
 type TasksView = "list" | "board";
@@ -40,11 +40,9 @@ interface Props {
 export function TasksClient({ initialTasks, milestones, tags, resources, costCategories, projectId, projectName }: Props) {
   const cf = useCustomFieldColumns(projectId, "TASK");
   const [tasks, setTasks] = useState(initialTasks);
-  const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState("");
-  const [filterMilestone, setFilterMilestone] = useState("");
-  const [filterPriority, setFilterPriority] = useState("");
-  const [filterTag, setFilterTag] = useState("");
+  const [filters, setFilters] = useState<TaskFilters>(NO_TASK_FILTERS);
+  const setFilter = <K extends keyof TaskFilters>(key: K) => (value: TaskFilters[K]) =>
+    setFilters(prev => ({ ...prev, [key]: value }));
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -87,10 +85,21 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
   };
 
   // Filter tasks
-  const filtered = useMemo(
-    () => filterTasks(tasks, { search, status: filterStatus, milestone: filterMilestone, priority: filterPriority, tag: filterTag }),
-    [tasks, search, filterStatus, filterMilestone, filterPriority, filterTag]
-  );
+  const filtered = useMemo(() => filterTasks(tasks, filters), [tasks, filters]);
+
+  // Options carry how many tasks have each value, so empty choices stand out.
+  const filterOptions = useMemo(() => {
+    const byStatus = countBy(tasks, t => t.status);
+    const byPriority = countBy(tasks, t => t.priority);
+    const byMilestone = countBy(tasks, t => t.milestone?.id);
+    const byTag = countBy(tasks, tagNamesOf);
+    return {
+      status: enumOptions(ALL_STATUSES, byStatus),
+      priority: enumOptions(ALL_PRIORITIES, byPriority, priorityLabel),
+      milestone: milestones.map(m => ({ value: m.id, label: `${m.code} · ${m.title}`, count: byMilestone.get(m.id) ?? 0 })),
+      tag: tags.map(t => ({ value: t.name, label: t.name, color: t.color, count: byTag.get(t.name) ?? 0 })),
+    };
+  }, [tasks, milestones, tags]);
 
   const sorted = useMemo(
     () => sortItems(filtered, taskAccessors, sortKey, sortDir),
@@ -216,7 +225,7 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
     }).catch(err => console.error("Failed to refresh tasks:", err));
   }
 
-  const hasFilters = search || filterStatus || filterMilestone || filterPriority || filterTag;
+  const hasFilters = hasTaskFilters(filters);
 
   return (
     <>
@@ -234,7 +243,7 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
         <BudgetSummary est={totalEstBudget} spent={totalActualSpend} remaining={totalRemaining} />
 
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-border p-0.5" role="group" aria-label="View">
             <button
               type="button"
@@ -253,38 +262,16 @@ export function TasksClient({ initialTasks, milestones, tags, resources, costCat
               <LayoutGrid className="w-3.5 h-3.5" aria-hidden /> Board
             </button>
           </div>
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <label htmlFor="task-search" className="sr-only">Search tasks</label>
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" aria-hidden />
-            <Input
-              id="task-search"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Title or code"
-              className="pl-9 rounded-full"
-            />
-          </div>
-          <Select aria-label="Status" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="w-36">
-            <option value="">All statuses</option>
-            {ALL_STATUSES.filter(Boolean).map(s => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
-          </Select>
-          <Select aria-label="Priority" value={filterPriority} onChange={e => setFilterPriority(e.target.value)} className="w-32">
-            <option value="">All priorities</option>
-            {ALL_PRIORITIES.filter(Boolean).map(p => <option key={p} value={p}>{p}</option>)}
-          </Select>
-          <Select aria-label="Milestone" value={filterMilestone} onChange={e => setFilterMilestone(e.target.value)} className="w-44">
-            <option value="">All milestones</option>
-            {milestones.map(m => <option key={m.id} value={m.id}>{m.code}</option>)}
-          </Select>
-          <Select aria-label="Tag" value={filterTag} onChange={e => setFilterTag(e.target.value)} className="w-40">
-            <option value="">All tags</option>
-            {tags.map(t => <option key={t.id} value={t.name}>{t.name}</option>)}
-          </Select>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setFilterStatus(""); setFilterMilestone(""); setFilterPriority(""); setFilterTag(""); }}>
-              Clear
-            </Button>
-          )}
+          <FilterBar aria-label="Filter tasks" className="flex-1">
+            <FilterSearch id="task-search" label="Search tasks" placeholder="Title or code" value={filters.search} onChange={setFilter("search")} />
+            <FilterMenu label="Status" options={filterOptions.status} selected={filters.status} onChange={setFilter("status")} />
+            <FilterMenu label="Priority" options={filterOptions.priority} selected={filters.priority} onChange={setFilter("priority")} />
+            <FilterMenu label="Milestone" options={filterOptions.milestone} selected={filters.milestone} onChange={setFilter("milestone")} />
+            {tags.length > 0 && (
+              <FilterMenu label="Tag" options={filterOptions.tag} selected={filters.tag} onChange={setFilter("tag")} />
+            )}
+            <FilterClear show={hasFilters} onClear={() => setFilters(NO_TASK_FILTERS)} />
+          </FilterBar>
           <div className="ml-auto flex gap-2">
             <Button variant="outline" size="sm" onClick={() => downloadCSV(
               toTaskCsvRows(filtered),
