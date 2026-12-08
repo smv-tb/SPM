@@ -14,6 +14,13 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.3.1",
+    date: "2026-12-08",
+    highlights: [
+      "VAT return: Books → VAT return works out the nine boxes for any period from what is in the books, lets you see which documents make up each box, and downloads them as a CSV for the accountant. Once the return is sent to HMRC, mark it as filed: it is kept exactly as filed, and anything posted into that period later goes on the next return.",
+    ],
+  },
+  {
     version: "0.3.0",
     date: "2026-12-07",
     highlights: [

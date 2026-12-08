@@ -13,7 +13,7 @@ import { buildTrialBalance } from "@/lib/accounting/trial-balance";
 import { COMPANY_SETTINGS_ID } from "@/lib/accounting/posting";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
-import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Scale, TrendingUp } from "lucide-react";
+import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Percent, Scale, TrendingUp } from "lucide-react";
 import { settlementInclude } from "@/lib/accounting/settlement";
 import { OPEN_BILL_STATUSES } from "@/lib/accounting/bill";
 import { missingReceiptSummary } from "@/lib/accounting/receipts-query";
@@ -186,6 +186,7 @@ export default async function BooksPage() {
     { href: "/books/trial-balance", icon: Scale, label: "Trial balance", detail: trialBalance.balanced ? "Balanced" : "Out of balance" },
     { href: "/books/profit-and-loss", icon: TrendingUp, label: "Profit and loss", detail: "Any period, with comparative" },
     { href: "/books/balance-sheet", icon: FileSpreadsheet, label: "Balance sheet", detail: "As at any date" },
+    { href: "/books/vat-return", icon: Percent, label: "VAT return", detail: "The nine boxes, with what makes them up" },
     { href: "/books/accounts", icon: BookOpen, label: "Chart of accounts", detail: plural(accounts.length, "account") },
   ];
 

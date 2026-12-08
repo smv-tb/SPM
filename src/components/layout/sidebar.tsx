@@ -39,6 +39,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   FolderKanban,
+  Percent,
 } from "lucide-react";
 import { roleHasPermission, type Permission } from "@/lib/permissions";
 import { ProjectSwitcher } from "@/components/layout/project-switcher";
@@ -103,6 +104,7 @@ const navGroups: NavGroup[] = [
       { href: "/books/trial-balance", label: "Trial balance",  icon: Scale },
       { href: "/books/profit-and-loss", label: "Profit and loss", icon: TrendingUp },
       { href: "/books/balance-sheet", label: "Balance sheet",  icon: BarChart3 },
+      { href: "/books/vat-return",    label: "VAT return",     icon: Percent },
     ],
   },
 ];

@@ -6,7 +6,7 @@
  *
  * `lineVatPence` works out the VAT a line charges (roadmap 7.2); the
  * `_add_vat_amounts` migration repeats it as a CHECK. The nine-box return
- * that reads `netBoxes` / `vatBoxes` is still to come.
+ * (`vat-return.ts`) reads `netBoxes` / `vatBoxes` from the journal lines.
  *
  * Box placement follows HMRC VAT Notice 700/12. EC (Northern Ireland goods)
  * codes for boxes 2, 8 and 9 are left out until there is a reason for them.

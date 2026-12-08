@@ -324,6 +324,8 @@ model JournalLine {
   entry      JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
   account    LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
   reconciled ReconciledJournalLine?
+  /// The filed VAT return that counted this line, if any (roadmap 7.2).
+  vatReturn  VatReturnLine?
 
   @@unique([entryId, lineNumber])
   @@index([accountId])
@@ -372,6 +374,52 @@ model ReceiptWaiver {
   createdBy User?        @relation("ReceiptWaiverCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@map("receipt_waivers")
+}
+
+/// A VAT return marked as filed (roadmap 7.2). Its boxes are what was sent to
+/// HMRC and never change: the lines it counted are claimed in VatReturnLine, so
+/// a line posted late into a filed period goes on the next return instead.
+/// Both tables are insert-only (triggers in `_add_vat_returns`).
+model VatReturn {
+  id          String    @id @default(uuid())
+  periodStart DateTime  @db.Date
+  periodEnd   DateTime  @db.Date
+  /// Boxes 1-5 to the penny; 6-9 whole pounds (CHECK).
+  box1        Decimal   @db.Decimal(14, 2)
+  box2        Decimal   @db.Decimal(14, 2)
+  box3        Decimal   @db.Decimal(14, 2)
+  box4        Decimal   @db.Decimal(14, 2)
+  box5        Decimal   @db.Decimal(14, 2)
+  box6        Decimal   @db.Decimal(14, 2)
+  box7        Decimal   @db.Decimal(14, 2)
+  box8        Decimal   @db.Decimal(14, 2)
+  box9        Decimal   @db.Decimal(14, 2)
+  /// HMRC's receipt or the accountant's submission reference, if given.
+  reference   String?
+  filedAt     DateTime  @default(now())
+  /// Who marked it filed: no foreign key, since the row can never be updated
+  /// (a deleted user would need SET NULL). The name is kept as it was then.
+  filedById   String?
+  filedByName String?
+  createdAt   DateTime  @default(now())
+
+  lines VatReturnLine[]
+
+  @@index([periodEnd])
+  @@map("vat_returns")
+}
+
+/// A journal line counted by a filed VAT return. The primary key means a line
+/// is counted once, ever.
+model VatReturnLine {
+  journalLineId String @id
+  returnId      String
+
+  vatReturn   VatReturn   @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  journalLine JournalLine @relation(fields: [journalLineId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
+  @@map("vat_return_lines")
 }
 
 enum ContactType {
