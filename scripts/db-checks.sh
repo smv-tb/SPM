@@ -49,6 +49,7 @@ svc supplier-payment-service.ts
 svc card-statement-service.ts
 svc balance-sheet.ts
 svc profit-and-loss.ts
+svc vat-return-service.ts
 sql contact-anonymisation.sql
 svc contact-privacy-service.ts
 
