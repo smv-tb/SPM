@@ -411,3 +411,23 @@ export type RefundRequest = z.infer<typeof refundSchema>;
 export type SupplierPaymentRequest = z.infer<typeof supplierPaymentSchema>;
 export type BillAllocationRequest = z.infer<typeof billAllocationSchema>;
 export type LockDateInput = z.infer<typeof lockDateSchema>;
+
+const wholeNumber = z.number().int().safe();
+
+/** Marking a VAT return as filed: the period and the boxes the person saw (pence; 6-9 pounds). */
+export const vatReturnFileSchema = z.object({
+  from: dateOnly,
+  to: dateOnly,
+  reference: z.string().max(100).nullable().optional(),
+  expected: z.object({
+    box1: wholeNumber,
+    box2: wholeNumber,
+    box3: wholeNumber,
+    box4: wholeNumber,
+    box5: wholeNumber,
+    box6: wholeNumber,
+    box7: wholeNumber,
+    box8: wholeNumber,
+    box9: wholeNumber,
+  }),
+});
