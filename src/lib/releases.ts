@@ -14,6 +14,15 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.3.2",
+    date: "2026-12-09",
+    highlights: [
+      "Receipts: spending that has no bill of its own — card and bank payments posted straight to a cost, and manual journals — can now carry its receipt (PDF, PNG or JPEG). Attach it on the journal, or when you use \"Post and match\" on the Reconcile screen.",
+      "Books → Receipts lists posted spending that still has no receipt, so you can attach one or mark it \"No receipt needed\" with a reason (bank charges, payroll, depreciation). The Books overview shows how many are missing, and the list downloads as a CSV.",
+      "A receipt can be removed while the journal is a draft, or by the person who uploaded it within 24 hours; after that it is kept as evidence.",
+    ],
+  },
+  {
     version: "0.3.1",
     date: "2026-12-08",
     highlights: [
