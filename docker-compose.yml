@@ -34,6 +34,8 @@ services:
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
       HERMES_API_TOKEN: ${HERMES_API_TOKEN}
+      # "true" lets Hermes post journals and reconcile the bank; anything else = drafts only.
+      HERMES_ALLOW_BOOKS_WRITES: ${HERMES_ALLOW_BOOKS_WRITES:-}
       # id:base64key entries, first is current. See src/lib/crypto.ts.
       DATA_ENCRYPTION_KEYS: ${DATA_ENCRYPTION_KEYS:-}
       # Who must use two-factor sign-in. Unset = ADMIN,PM; "none" = nobody.
