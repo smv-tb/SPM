@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { FormLabel } from "@/components/ui/form-label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { JournalForm, type BooksAccount } from "@/components/books/JournalForm";
+import { ReceiptsPanel, type ReceiptRow } from "@/components/books/ReceiptsPanel";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
@@ -43,13 +44,23 @@ export interface JournalDetail {
   }[];
 }
 
+export interface JournalReceipts {
+  refusal: string | null;
+  bill: { id: string; attachments: number } | null;
+  spends: boolean;
+  receipts: ReceiptRow[];
+  waiver: { reason: string; createdAt: string; createdByName: string | null } | null;
+}
+
 interface Props {
   entry: JournalDetail;
   accounts: BooksAccount[];
   canPost: boolean;
+  receipts: JournalReceipts;
+  currentUserId: string | null;
 }
 
-export function JournalDetailClient({ entry, accounts, canPost }: Props) {
+export function JournalDetailClient({ entry, accounts, canPost, receipts, currentUserId }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [reversing, setReversing] = useState(false);
@@ -228,6 +239,14 @@ export function JournalDetailClient({ entry, accounts, canPost }: Props) {
             )}
           </CardContent>
         </Card>
+
+        <ReceiptsPanel
+          journalId={entry.id}
+          status={entry.status}
+          {...receipts}
+          canEdit={canPost}
+          currentUserId={currentUserId}
+        />
       </main>
 
       <Dialog open={editing} onOpenChange={setEditing}>

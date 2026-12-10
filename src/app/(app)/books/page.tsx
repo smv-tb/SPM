@@ -13,16 +13,17 @@ import { buildTrialBalance } from "@/lib/accounting/trial-balance";
 import { COMPANY_SETTINGS_ID } from "@/lib/accounting/posting";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
-import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Scale, TrendingUp } from "lucide-react";
+import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Percent, Scale, TrendingUp } from "lucide-react";
 import { settlementInclude } from "@/lib/accounting/settlement";
 import { OPEN_BILL_STATUSES } from "@/lib/accounting/bill";
+import { missingReceiptSummary } from "@/lib/accounting/receipts-query";
 
 export default async function BooksPage() {
   const session = await auth();
   if (!session) redirect("/login");
   if (!hasPermission(session, "books:view")) redirect("/dashboard");
 
-  const [settings, drafts, posted, accounts, movements, openInvoices, credits, draftInvoices, draftCreditNotes, unreconciledLines, openBills, draftBills] =
+  const [settings, drafts, posted, accounts, movements, openInvoices, credits, draftInvoices, draftCreditNotes, unreconciledLines, openBills, draftBills, missingReceipts] =
     await Promise.all([
     prisma.companySettings.findUnique({ where: { id: COMPANY_SETTINGS_ID } }),
     prisma.journalEntry.count({ where: { status: "DRAFT" } }),
@@ -52,6 +53,7 @@ export default async function BooksPage() {
       select: { total: true, dueDate: true, paymentAllocations: { where: { releasedOn: null }, select: { amount: true } } },
     }),
     prisma.bill.count({ where: { status: "DRAFT" } }),
+    missingReceiptSummary(prisma),
   ]);
 
   const trialBalance = buildTrialBalance(
@@ -148,6 +150,20 @@ export default async function BooksPage() {
       action: "Reconcile",
     },
     {
+      key: "receipts",
+      count: missingReceipts.count,
+      title:
+        missingReceipts.count > 0
+          ? `${plural(missingReceipts.count, "expense")} with no receipt`
+          : "Every posted expense has a receipt",
+      detail:
+        missingReceipts.count > 0
+          ? `${formatPence(missingReceipts.amount)} of spending without proof of expense`
+          : "Card and bank spending, manual journals and bills all have their paperwork",
+      href: "/books/receipts",
+      action: "Find receipts",
+    },
+    {
       key: "journals",
       count: drafts,
       title: drafts > 0 ? `${plural(drafts, "draft journal")} not yet posted` : "No draft journals",
@@ -170,6 +186,7 @@ export default async function BooksPage() {
     { href: "/books/trial-balance", icon: Scale, label: "Trial balance", detail: trialBalance.balanced ? "Balanced" : "Out of balance" },
     { href: "/books/profit-and-loss", icon: TrendingUp, label: "Profit and loss", detail: "Any period, with comparative" },
     { href: "/books/balance-sheet", icon: FileSpreadsheet, label: "Balance sheet", detail: "As at any date" },
+    { href: "/books/vat-return", icon: Percent, label: "VAT return", detail: "The nine boxes, with what makes them up" },
     { href: "/books/accounts", icon: BookOpen, label: "Chart of accounts", detail: plural(accounts.length, "account") },
   ];
 

@@ -18,6 +18,7 @@ import {
   Banknote,
   Landmark,
   NotebookPen,
+  Paperclip,
   Contact,
   Package,
   Receipt,
@@ -38,6 +39,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   FolderKanban,
+  Percent,
 } from "lucide-react";
 import { roleHasPermission, type Permission } from "@/lib/permissions";
 import { ProjectSwitcher } from "@/components/layout/project-switcher";
@@ -94,6 +96,7 @@ const navGroups: NavGroup[] = [
       { href: "/books/supplier-payments", label: "Bill payments", icon: HandCoins },
       { href: "/books/bank",          label: "Bank",           icon: Landmark },
       { href: "/books/journals",      label: "Journals",       icon: NotebookPen },
+      { href: "/books/receipts",      label: "Receipts",       icon: Paperclip },
       { href: "/books/contacts",      label: "Contacts",       icon: Contact },
       { href: "/books/products",      label: "Products",       icon: Package },
       { href: "/books/aged-debtors",  label: "Aged debtors",   icon: Hourglass },
@@ -101,6 +104,7 @@ const navGroups: NavGroup[] = [
       { href: "/books/trial-balance", label: "Trial balance",  icon: Scale },
       { href: "/books/profit-and-loss", label: "Profit and loss", icon: TrendingUp },
       { href: "/books/balance-sheet", label: "Balance sheet",  icon: BarChart3 },
+      { href: "/books/vat-return",    label: "VAT return",     icon: Percent },
     ],
   },
 ];
