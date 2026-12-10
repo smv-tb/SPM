@@ -47,7 +47,7 @@ Ordered by consequence.
    - No funding analytics: `cash-flow`, `variance`, `analytics`, dashboard.
    - No project lifecycle: create, archive, restore.
    - No audit log reads.
-   - **`receipts_missing` is listed as done in roadmap 5.4 but doesn't exist** (no match in `src/`).
+   - ~~`receipts_missing` is listed as done in roadmap 5.4 but doesn't exist.~~ It was on the unmerged receipts branch; it landed with v0.3.2 (PR #22).
 6. **Project scoping is loose.** List tools with no `projectId` return every project's rows mixed together, and `hermes_search` has no `projectId` and doesn't say which project a hit belongs to. An agent asked about "the project" can quietly answer for all of them.
 7. **Sessions:** S4.4 is open. Sessions aren't bound to the token that opened them, the count isn't capped, they're lost on restart, and each session builds a new `Server`.
 8. **Smaller issues:**
@@ -84,7 +84,7 @@ Do S4.1–S4.6 as written there. On top of that:
 These are thin wrappers over the existing query modules. No new rules.
 - [ ] **H4.1** `report_trial_balance`, `report_profit_and_loss`, `report_balance_sheet` (`ReportRow[]`, the same rows as the screen/CSV/PDF), `report_account_ledger`.
 - [ ] **H4.2** `report_aged_debtors`, `report_aged_creditors` (as-at date).
-- [ ] **H4.3** `receipts_missing` (from `receipts-query.ts`). This closes the gap in roadmap 5.4.
+- [x] **H4.3** `receipts_missing` (from `receipts-query.ts`). Landed with v0.3.2.
 - [ ] **H4.4** `vat_return_preview` (read only; filing stays human).
 - [ ] **H4.5** `invoice_list/get`, `bill_list/get`, `contact_list/get` with `amountDue` from the serializers. No bank numbers beyond `maskNumber`.
 - [ ] **H4.6** `funding_cash_flow`, `funding_variance` (`?by=`), `dashboard_summary`, all through `src/lib/funding.ts` / `variance.ts`.

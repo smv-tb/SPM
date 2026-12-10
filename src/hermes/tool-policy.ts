@@ -93,6 +93,7 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   ledger_account_list: "read",
   journal_list: "read",
   journal_get: "read",
+  receipts_missing: "read",
   // A draft by default, but `post: true` posts it, so it is declared by what it can do.
   journal_create: "commit",
   journal_post: "commit",

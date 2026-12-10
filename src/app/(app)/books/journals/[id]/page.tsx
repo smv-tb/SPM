@@ -5,6 +5,8 @@ import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { toPence } from "@/lib/money";
 import { ledgerDateKey } from "@/lib/accounting/dates";
+import { journalDocument, journalDocumentInclude, receiptMeta } from "@/lib/accounting/journal-receipts";
+import { lineNeedsReceipt, receiptRefusal } from "@/lib/accounting/receipts";
 import { JournalDetailClient, type JournalDetail } from "./journal-detail-client";
 
 interface PageProps {
@@ -23,11 +25,18 @@ export default async function JournalPage({ params }: PageProps) {
       include: {
         lines: {
           orderBy: { lineNumber: "asc" },
-          include: { account: { select: { code: true, name: true } } },
+          include: { account: { select: { code: true, name: true, type: true } } },
         },
         reversedBy: { select: { id: true, number: true } },
         createdBy: { select: { name: true } },
         postedBy: { select: { name: true } },
+        ...journalDocumentInclude,
+        bill: { select: { id: true, _count: { select: { attachments: true } } } },
+        attachments: {
+          select: { ...receiptMeta, uploadedBy: { select: { name: true } } },
+          orderBy: { createdAt: "asc" },
+        },
+        receiptWaiver: { include: { createdBy: { select: { name: true } } } },
       },
     }),
     prisma.ledgerAccount.findMany({
@@ -38,6 +47,29 @@ export default async function JournalPage({ params }: PageProps) {
   ]);
 
   if (!entry) notFound();
+
+  const document = journalDocument(entry);
+  const receipts = {
+    refusal: receiptRefusal({ sourceType: entry.sourceType, document }),
+    bill: entry.bill ? { id: entry.bill.id, attachments: entry.bill._count.attachments } : null,
+    spends: entry.lines.some((line) => lineNeedsReceipt({ debit: toPence(line.debit), account: line.account })),
+    receipts: entry.attachments.map((a) => ({
+      id: a.id,
+      fileName: a.fileName,
+      contentType: a.contentType,
+      size: a.size,
+      createdAt: a.createdAt.toISOString(),
+      uploadedById: a.uploadedById,
+      uploadedByName: a.uploadedBy?.name ?? null,
+    })),
+    waiver: entry.receiptWaiver
+      ? {
+          reason: entry.receiptWaiver.reason,
+          createdAt: entry.receiptWaiver.createdAt.toISOString(),
+          createdByName: entry.receiptWaiver.createdBy?.name ?? null,
+        }
+      : null,
+  };
 
   const detail: JournalDetail = {
     id: entry.id,
@@ -68,6 +100,8 @@ export default async function JournalPage({ params }: PageProps) {
       entry={detail}
       accounts={accounts}
       canPost={hasPermission(session, "books:post")}
+      receipts={receipts}
+      currentUserId={session.user?.id ?? null}
     />
   );
 }

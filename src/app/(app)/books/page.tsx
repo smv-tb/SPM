@@ -16,13 +16,14 @@ import { formatDate } from "@/lib/utils";
 import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Percent, Scale, TrendingUp } from "lucide-react";
 import { settlementInclude } from "@/lib/accounting/settlement";
 import { OPEN_BILL_STATUSES } from "@/lib/accounting/bill";
+import { missingReceiptSummary } from "@/lib/accounting/receipts-query";
 
 export default async function BooksPage() {
   const session = await auth();
   if (!session) redirect("/login");
   if (!hasPermission(session, "books:view")) redirect("/dashboard");
 
-  const [settings, drafts, posted, accounts, movements, openInvoices, credits, draftInvoices, draftCreditNotes, unreconciledLines, openBills, draftBills] =
+  const [settings, drafts, posted, accounts, movements, openInvoices, credits, draftInvoices, draftCreditNotes, unreconciledLines, openBills, draftBills, missingReceipts] =
     await Promise.all([
     prisma.companySettings.findUnique({ where: { id: COMPANY_SETTINGS_ID } }),
     prisma.journalEntry.count({ where: { status: "DRAFT" } }),
@@ -52,6 +53,7 @@ export default async function BooksPage() {
       select: { total: true, dueDate: true, paymentAllocations: { where: { releasedOn: null }, select: { amount: true } } },
     }),
     prisma.bill.count({ where: { status: "DRAFT" } }),
+    missingReceiptSummary(prisma),
   ]);
 
   const trialBalance = buildTrialBalance(
@@ -146,6 +148,20 @@ export default async function BooksPage() {
       detail: "Match statement lines to invoices, payments or journals",
       href: "/books/bank",
       action: "Reconcile",
+    },
+    {
+      key: "receipts",
+      count: missingReceipts.count,
+      title:
+        missingReceipts.count > 0
+          ? `${plural(missingReceipts.count, "expense")} with no receipt`
+          : "Every posted expense has a receipt",
+      detail:
+        missingReceipts.count > 0
+          ? `${formatPence(missingReceipts.amount)} of spending without proof of expense`
+          : "Card and bank spending, manual journals and bills all have their paperwork",
+      href: "/books/receipts",
+      action: "Find receipts",
     },
     {
       key: "journals",

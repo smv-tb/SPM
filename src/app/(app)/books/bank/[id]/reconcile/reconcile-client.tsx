@@ -16,14 +16,15 @@ import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
 import type { ReconcileView } from "@/lib/accounting/reconciliation";
 import type { Candidate, Confidence } from "@/lib/accounting/reconcile-match";
-import { CheckCircle2, Wand2 } from "lucide-react";
+import { RECEIPT_ACCEPT, uploadReceipt } from "@/components/books/ReceiptsPanel";
+import { CheckCircle2, Paperclip, Wand2 } from "lucide-react";
 
 interface Recent {
   id: string;
   method: string;
   createdAt: string;
   statement: { date: string; description: string; amount: number }[];
-  books: { entryId: string; label: string; number: number | null }[];
+  books: { entryId: string; label: string; number: number | null; missingReceipt: boolean }[];
 }
 
 interface Props {
@@ -43,7 +44,9 @@ const CONFIDENCE: Record<Confidence, { label: string; variant: "success" | "warn
 export function ReconcileClient({ account, view, accounts, recent, canReconcile }: Props) {
   const router = useRouter();
   const [chosen, setChosen] = useState<Record<string, number>>({});
-  const [creating, setCreating] = useState<Record<string, { accountId: string; memo: string } | undefined>>({});
+  const [creating, setCreating] = useState<
+    Record<string, { accountId: string; memo: string; receipt: File | null } | undefined>
+  >({});
   const [paying, setPaying] = useState<Record<string, { contactId: string; ids: string[] } | undefined>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -99,6 +102,36 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
         body: JSON.stringify({ statementLineId: lineId, invoiceIds: c.invoiceIds }),
       });
     }
+  }
+
+  /** Posts the line to an account and matches it, then attaches the receipt chosen with it, if any. */
+  async function postAndMatch(lineId: string, create: { accountId: string; memo: string; receipt: File | null }) {
+    const result = await send(`${base}/create`, {
+      method: "POST",
+      body: JSON.stringify({ statementLineId: lineId, accountId: create.accountId, memo: create.memo.trim() || null }),
+    });
+    if (!result) return;
+    setCreating((current) => ({ ...current, [lineId]: undefined }));
+    if (!create.receipt) return;
+    setBusy(true);
+    const refused = await uploadReceipt(result.journalEntryId, create.receipt);
+    setBusy(false);
+    setMessage(
+      refused
+        ? { tone: "error", text: `Posted and matched, but the receipt was not attached: ${refused}. Attach it from the journal.` }
+        : { tone: "ok", text: "Posted and matched, with the receipt attached." }
+    );
+    router.refresh();
+  }
+
+  /** Attaches a receipt to a journal that was posted from this screen earlier. */
+  async function attachTo(entryId: string, file: File) {
+    setBusy(true);
+    setMessage(null);
+    const refused = await uploadReceipt(entryId, file);
+    setBusy(false);
+    setMessage(refused ? { tone: "error", text: refused } : { tone: "ok", text: "Receipt attached." });
+    router.refresh();
   }
 
   async function auto() {
@@ -349,20 +382,20 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                             value={create.memo}
                             onChange={(e) => setCreating({ ...creating, [line.id]: { ...create, memo: e.target.value } })}
                           />
-                          <Button
-                            size="sm"
-                            disabled={busy || !create.accountId}
-                            onClick={() =>
-                              send(`${base}/create`, {
-                                method: "POST",
-                                body: JSON.stringify({
-                                  statementLineId: line.id,
-                                  accountId: create.accountId,
-                                  memo: create.memo.trim() || null,
-                                }),
-                              }).then((ok) => ok && setCreating({ ...creating, [line.id]: undefined }))
-                            }
-                          >
+                          <label className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-input text-sm cursor-pointer hover:bg-muted/40 max-w-64">
+                            <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                            <span className="truncate">{create.receipt ? create.receipt.name : "Receipt (optional)"}</span>
+                            <input
+                              type="file"
+                              accept={RECEIPT_ACCEPT}
+                              className="sr-only"
+                              aria-label={`Receipt for ${line.description}`}
+                              onChange={(e) =>
+                                setCreating({ ...creating, [line.id]: { ...create, receipt: e.target.files?.[0] ?? null } })
+                              }
+                            />
+                          </label>
+                          <Button size="sm" disabled={busy || !create.accountId} onClick={() => postAndMatch(line.id, create)}>
                             Post and match
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setCreating({ ...creating, [line.id]: undefined })}>
@@ -373,7 +406,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => setCreating({ ...creating, [line.id]: { accountId: "", memo: "" } })}
+                          onClick={() => setCreating({ ...creating, [line.id]: { accountId: "", memo: "", receipt: null } })}
                         >
                           {line.amount < 0
                             ? suppliers.length > 0
@@ -448,9 +481,28 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">
                         {r.books.map((b) => (
-                          <Link key={b.entryId} href={`/books/journals/${b.entryId}`} className="block hover:underline">
-                            {b.label}
-                          </Link>
+                          <span key={b.entryId} className="flex flex-wrap items-center gap-x-2">
+                            <Link href={`/books/journals/${b.entryId}`} className="hover:underline">
+                              {b.label}
+                            </Link>
+                            {b.missingReceipt && canReconcile && (
+                              <label className="inline-flex items-center gap-1 text-xs text-amber-700 cursor-pointer hover:underline">
+                                <Paperclip className="w-3 h-3" aria-hidden /> Attach receipt
+                                <input
+                                  type="file"
+                                  accept={RECEIPT_ACCEPT}
+                                  className="sr-only"
+                                  aria-label={`Receipt for ${b.label}`}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (file) void attachTo(b.entryId, file);
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </span>
                         ))}
                       </td>
                       <td className="px-3 py-2">
