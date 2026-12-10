@@ -286,15 +286,17 @@ model JournalEntry {
   updatedAt   DateTime          @updatedAt
 
   lines           JournalLine[]
-  reverses        JournalEntry?    @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
-  reversedBy      JournalEntry?    @relation("JournalReversal")
-  createdBy       User?            @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  postedBy        User?            @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
+  reverses        JournalEntry?       @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy      JournalEntry?       @relation("JournalReversal")
+  createdBy       User?               @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  postedBy        User?               @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
   invoice         Invoice?
   creditNote      CreditNote?
   customerPayment CustomerPayment?
   bill            Bill?
   supplierPayment SupplierPayment?
+  attachments     JournalAttachment[]
+  receiptWaiver   ReceiptWaiver?
 
   @@unique([sourceType, sourceId])
   @@index([date])
@@ -330,6 +332,48 @@ model JournalLine {
   @@index([projectId])
   @@index([phaseId])
   @@map("journal_lines")
+}
+
+/// A receipt or other proof of expense for a journal that has no document of
+/// its own: a card or bank line posted straight to a cost, or a manual journal.
+/// Same rules as a bill's attachments (PDF/PNG/JPEG decided from the bytes,
+/// ≤5 MB, hash and size checked by constraint). Never edited; removable while
+/// the journal is a draft, or by whoever uploaded it within 24 hours, so a
+/// wrong file can be fixed. After that it is evidence.
+model JournalAttachment {
+  id           String   @id @default(uuid())
+  entryId      String
+  /// As uploaded, cleaned of path and control characters.
+  fileName     String
+  /// Decided from the file's own first bytes, never from what the browser said.
+  contentType  String
+  size         Int
+  sha256       String
+  data         Bytes
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  entry      JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  uploadedBy User?        @relation("JournalAttachmentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([entryId])
+  @@map("journal_attachments")
+}
+
+/// "No receipt needed" for a posted journal — a bank charge, payroll,
+/// depreciation — with the reason, so the missing-receipts list can be cleared
+/// honestly. Not evidence itself: it can be withdrawn (audited).
+model ReceiptWaiver {
+  id          String   @id @default(uuid())
+  entryId     String   @unique
+  reason      String
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  createdBy User?        @relation("ReceiptWaiverCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@map("receipt_waivers")
 }
 
 /// A VAT return marked as filed (roadmap 7.2). Its boxes are what was sent to
@@ -1218,6 +1262,8 @@ model User {
   billsCreated           Bill[]                  @relation("BillCreator")
   billsApproved          Bill[]                  @relation("BillApprover")
   billAttachments        BillAttachment[]        @relation("BillAttachmentUploader")
+  journalAttachments     JournalAttachment[]     @relation("JournalAttachmentUploader")
+  receiptWaivers         ReceiptWaiver[]         @relation("ReceiptWaiverCreator")
   supplierPayments       SupplierPayment[]       @relation("SupplierPaymentCreator")
   billPaymentAllocations BillPaymentAllocation[]
   recoveryCodes          RecoveryCode[]

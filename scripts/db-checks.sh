@@ -47,6 +47,7 @@ svc hermes-journals.ts
 svc bill-service.ts
 svc supplier-payment-service.ts
 svc card-statement-service.ts
+svc journal-receipts-service.ts
 svc balance-sheet.ts
 svc profit-and-loss.ts
 svc vat-return-service.ts
