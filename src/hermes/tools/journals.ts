@@ -10,6 +10,7 @@ import { serializeEntry } from "@/lib/accounting/serialize";
 import { loadMissingReceipts } from "@/lib/accounting/receipts-query";
 import { journalSchema } from "@/schemas/books";
 import { tryCatchTool, defineTool } from "../errors";
+import { BOOKS_WRITES_DISABLED_CODE, BOOKS_WRITES_DISABLED_MESSAGE, booksWritesAllowed } from "../tool-policy";
 
 /**
  * Manual journals for the Hermes agent: the same rules and the same service
@@ -113,7 +114,7 @@ export function registerJournalTools(
         date: { type: "string", description: "Ledger date, YYYY-MM-DD" },
         memo: { type: "string", description: "What the journal is for (max 300 characters)" },
         reference: { type: "string", description: "Optional external reference (max 100 characters)" },
-        post: { type: "boolean", description: "Post immediately instead of leaving a draft. Default false." },
+        post: { type: "boolean", description: "Post immediately instead of leaving a draft. Default false. Refused (books_writes_disabled) unless the server allows Hermes to write to the books." },
         lines: {
           type: "array",
           minItems: 1,
@@ -138,6 +139,9 @@ export function registerJournalTools(
     async (args) =>
       tryCatchTool(() =>
         booksResult(async () => {
+          if (args.post === true && !booksWritesAllowed()) {
+            return { error: BOOKS_WRITES_DISABLED_MESSAGE, code: BOOKS_WRITES_DISABLED_CODE };
+          }
           const validation = journalSchema.safeParse({
             ...args,
             date: dateArg(args.date),

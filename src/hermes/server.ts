@@ -8,6 +8,14 @@ import {
 import { registerAllTools } from "./tools";
 import type { ToolHandler } from "./errors";
 import { HERMES_RATE_LIMIT } from "@/lib/rate-limit";
+import { APP_VERSION } from "@/lib/version";
+import {
+  BOOKS_WRITES_DISABLED_CODE,
+  BOOKS_WRITES_DISABLED_MESSAGE,
+  isRefusal,
+  toolAnnotations,
+  toolEnabled,
+} from "./tool-policy";
 
 /** Conventions every tool follows — sent to the client at initialize. */
 export const HERMES_INSTRUCTIONS = [
@@ -20,10 +28,18 @@ export const HERMES_INSTRUCTIONS = [
   "- Large reads: task_list, milestone_list, living_lab_list and living_lab_cost_list accept `summary: true` and `fields: [...]`.",
   "- Batches: task_bulk_update and living_lab_cost_bulk_delete are atomic and take up to 200 items per call; both support dryRun.",
   `- Rate limit: ${HERMES_RATE_LIMIT.max} HTTP requests per ${HERMES_RATE_LIMIT.windowMs / 1000}s per client IP, shared by all tool calls (a bulk call counts once). Over the limit, requests get HTTP 429 with JSON-RPC error -32029 and Retry-After set to the seconds left in the window.`,
-  "- Validation errors come back as { error, details } in the tool result; -32602 means invalid params or a record that does not exist.",
+  "- Refusals (not found, validation failed, a rule of the books) come back as a tool result with isError: true and a JSON body { error, code?, details? }. Nothing was written when isError is set. JSON-RPC error -32602 also means invalid params or a record that does not exist.",
+  "- Tool annotations say what a tool does: readOnlyHint for reads, destructiveHint for deletes and for permanent steps (posting to the ledger, receiving a tranche).",
+  "- Writing to the books (posting journals, reconciling) needs HERMES_ALLOW_BOOKS_WRITES=true on the server; without it those tools are not listed, journal_create saves drafts only, and hermes_health reports booksWrites: false.",
   "- Journals: ledger_account_list is the chart of accounts; journal_create writes a manual journal (a draft unless post: true), journal_post posts a draft, journal_list / journal_get read them; receipts_missing lists posted spending with no receipt attached. Amounts you send are pounds as written (\"125.50\"); amounts in results are integer pence (12550). A line has a debit or a credit, never both. Posted journals are permanent: they cannot be edited or deleted. A refused journal comes back as { error, code, problems } naming the lines at fault.",
   "- Bank reconciliation: use reconciliation_bank_accounts to list accounts, reconciliation_view for the full reconcile screen, reconciliation_create to match statement lines to book entries, reconciliation_with_invoices to record a receipt paying open invoices, reconciliation_create_and_reconcile to post a journal for uncategorised money, reconciliation_unreconcile to undo a match, and reconciliation_auto to apply safe suggestions automatically.",
 ].join("\n");
+
+/** A handler's return value as an MCP result; a refusal is flagged so clients don't take it for success. */
+export function toCallToolResult(result: unknown) {
+  const content = [{ type: "text" as const, text: JSON.stringify(result) }];
+  return isRefusal(result) ? { content, isError: true } : { content };
+}
 
 const toolHandlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
 registerAllTools(toolHandlers);
@@ -34,19 +50,32 @@ registerAllTools(toolHandlers);
  * assumes a 1:1 server-to-transport relationship — but the tool handlers
  * themselves are stateless and safe to share across all of them.
  */
+/** Every registered tool name, enabled or not (for the registry test). */
+export function registeredToolNames(): string[] {
+  return [...toolHandlers.keys()];
+}
+
+/** The handler map itself, for tests that call tools as the server would. */
+export function registeredToolHandler(name: string): ToolHandler | undefined {
+  return toolHandlers.get(name) as ToolHandler | undefined;
+}
+
 export function createHermesServer(): Server {
   const server = new Server(
-    { name: "hermes-agent", version: "1.0.0" },
+    { name: "hermes-agent", version: APP_VERSION },
     { capabilities: { tools: {} }, instructions: HERMES_INSTRUCTIONS }
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
-      tools: Array.from(toolHandlers.entries()).map(([name, handler]) => ({
-        name,
-        description: (handler as ToolHandler).description ?? "",
-        inputSchema: (handler as ToolHandler).inputSchema ?? { type: "object", properties: {} },
-      })),
+      tools: Array.from(toolHandlers.entries())
+        .filter(([name]) => toolEnabled(name))
+        .map(([name, handler]) => ({
+          name,
+          description: (handler as ToolHandler).description ?? "",
+          inputSchema: (handler as ToolHandler).inputSchema ?? { type: "object", properties: {} },
+          annotations: toolAnnotations(name),
+        })),
     };
   });
 
@@ -56,9 +85,11 @@ export function createHermesServer(): Server {
     if (!handler) {
       throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${name}`);
     }
+    if (!toolEnabled(name)) {
+      return toCallToolResult({ error: BOOKS_WRITES_DISABLED_MESSAGE, code: BOOKS_WRITES_DISABLED_CODE });
+    }
     try {
-      const result = await handler((args as Record<string, unknown>) ?? {});
-      return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
+      return toCallToolResult(await handler((args as Record<string, unknown>) ?? {}));
     } catch (error) {
       if (error instanceof McpError) throw error;
       const message = error instanceof Error ? error.message : String(error);

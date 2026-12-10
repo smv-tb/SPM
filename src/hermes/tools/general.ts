@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { HERMES_RATE_LIMIT } from "@/lib/rate-limit";
+import { APP_VERSION } from "@/lib/version";
+import { booksWritesAllowed } from "../tool-policy";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { MAX_BULK_ITEMS } from "./_shared";
 
@@ -18,14 +20,16 @@ export function registerGeneralTools(
   handlers: Map<string, (args: Record<string, unknown>) => Promise<unknown>>
 ) {
   handlers.set("hermes_health", defineTool(
-    "Check database connectivity and Hermes agent status. Also reports the rate limit and write conventions.",
+    "Check database connectivity and Hermes agent status. Also reports the server version, whether writing to the books is allowed, the rate limit and write conventions.",
     { type: "object", properties: {} },
     async () => {
       return tryCatchTool(async () => {
         await prisma.$queryRaw`SELECT 1`;
         return createToolResponse({
           status: "ok",
+          version: APP_VERSION,
           timestamp: new Date().toISOString(),
+          booksWrites: booksWritesAllowed(),
           limits: {
             requestsPerWindow: HERMES_RATE_LIMIT.max,
             windowSeconds: HERMES_RATE_LIMIT.windowMs / 1000,
@@ -36,6 +40,7 @@ export function registerGeneralTools(
           conventions: {
             updates: "PATCH — only fields present are written; response includes `changes`",
             dates: "write YYYY-MM-DD (ISO timestamps accepted, date part used); reads return ISO",
+            refusals: "isError: true with { error, code?, details? }; nothing was written",
           },
         });
       });
