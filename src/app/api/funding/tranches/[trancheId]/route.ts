@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireEntityAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -32,6 +33,11 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   }
 
   const data = validation.data;
+  const parent = await prisma.fundingTranche.findUnique({
+    where: { id: trancheId },
+    select: { fundingRecord: { select: { projectId: true } } },
+  });
+  if (parent) await requireSameProject(parent.fundingRecord.projectId, { milestoneIds: [data.milestoneId] });
 
   const tranche = await prisma.$transaction(async (tx) => {
     const existing = await tx.fundingTranche.findUnique({ where: { id: trancheId } });

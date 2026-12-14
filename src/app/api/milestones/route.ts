@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireProjectAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -56,6 +57,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
   const data = validation.data;
   await requireProjectAccess(session, data.projectId, "work:edit");
+  await requireSameProject(data.projectId, { phaseId: data.phaseId, milestoneIds: [data.parentId] });
 
   const startDate = data.startDate ? new Date(data.startDate) : new Date();
   const dueDate = data.dueDate ? new Date(data.dueDate) : new Date();

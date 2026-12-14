@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireProjectAccess } from "@/lib/project-access";
 import { logWarn } from "@/lib/log";
 import { NextRequest, NextResponse } from "next/server";
@@ -69,6 +70,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const milestone = await prisma.milestone.findUnique({ where: { id: milestoneId } });
   if (!milestone) return NextResponse.json({ error: "Milestone not found" }, { status: 404 });
   await requireProjectAccess(session, milestone.projectId, "work:edit");
+  await requireSameProject(milestone.projectId, { projectId: data.projectId, resourceId, tagIds });
 
   const msCode = milestone.code.replace(/[^A-Z0-9]/gi, "").toUpperCase() || "MS";
 
@@ -164,7 +166,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     revalidatePath("/gantt");
     revalidatePath(`/milestones/${milestoneId}`);
 
-    return NextResponse.json(task, { status: 201 });
+    return NextResponse.json(sanitizeTaskAssignments([task], session)[0], { status: 201 });
   } catch (error) {
     // If the auto-code raced with another creation, retry
     if (

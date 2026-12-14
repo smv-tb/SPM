@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireProjectAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -157,6 +158,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
   const data = validation.data;
   await requireProjectAccess(session, data.projectId, "funding:edit");
+  await requireSameProject(data.projectId, { phaseId: data.phaseId });
 
   const record = await prisma.$transaction(async (tx) => {
     const created = await tx.fundingRecord.create({

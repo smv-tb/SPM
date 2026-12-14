@@ -134,6 +134,37 @@ export function booksWritesAllowed(env: Readonly<Record<string, string | undefin
   return env.HERMES_ALLOW_BOOKS_WRITES?.trim().toLowerCase() === "true";
 }
 
+/**
+ * Tools that create, change or delete people. A token that can make an
+ * administrator can do anything, and the token is one shared secret (and the
+ * agent holding it reads text written by strangers), so these are off unless
+ * HERMES_ALLOW_USER_WRITES=true. Reading users stays available.
+ */
+export const USER_WRITE_TOOLS: ReadonlySet<string> = new Set(["user_create", "user_update", "user_delete"]);
+
+export const USER_WRITES_DISABLED_CODE = "user_writes_disabled";
+export const USER_WRITES_DISABLED_MESSAGE =
+  "Managing users through Hermes is switched off on this server (HERMES_ALLOW_USER_WRITES is not \"true\"). " +
+  "An administrator can do it in the app under Settings.";
+
+export function userWritesAllowed(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.HERMES_ALLOW_USER_WRITES?.trim().toLowerCase() === "true";
+}
+
+/** Why a tool is switched off on this server, or null when it may run. */
+export function toolRefusal(
+  name: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): { error: string; code: string } | null {
+  if (BOOKS_WRITE_TOOLS.has(name) && !booksWritesAllowed(env)) {
+    return { error: BOOKS_WRITES_DISABLED_MESSAGE, code: BOOKS_WRITES_DISABLED_CODE };
+  }
+  if (USER_WRITE_TOOLS.has(name) && !userWritesAllowed(env)) {
+    return { error: USER_WRITES_DISABLED_MESSAGE, code: USER_WRITES_DISABLED_CODE };
+  }
+  return null;
+}
+
 export function toolKind(name: string): ToolKind | undefined {
   return TOOL_KINDS[name];
 }
@@ -145,7 +176,7 @@ export function toolAnnotations(name: string): ToolAnnotations | undefined {
 
 /** Whether a tool may be listed and called on this server right now. */
 export function toolEnabled(name: string, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return !BOOKS_WRITE_TOOLS.has(name) || booksWritesAllowed(env);
+  return toolRefusal(name, env) === null;
 }
 
 /**

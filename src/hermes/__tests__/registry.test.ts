@@ -7,7 +7,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHermesServer, registeredToolHandler, registeredToolNames, toCallToolResult } from "@/hermes/server";
-import { BOOKS_WRITE_TOOLS, TOOL_KINDS, booksWritesAllowed, isRefusal, toolKind } from "@/hermes/tool-policy";
+import { BOOKS_WRITE_TOOLS, TOOL_KINDS, USER_WRITE_TOOLS, toolRefusal, booksWritesAllowed, isRefusal, toolKind } from "@/hermes/tool-policy";
 
 const names = registeredToolNames();
 
@@ -94,6 +94,7 @@ describe("refusals reach the client as errors", () => {
 describe("tools/list", () => {
   it("annotates every tool", async () => {
     vi.stubEnv("HERMES_ALLOW_BOOKS_WRITES", "true");
+    vi.stubEnv("HERMES_ALLOW_USER_WRITES", "true");
     const { tools } = await (await connect()).listTools();
     expect(tools).toHaveLength(names.length);
     for (const tool of tools) expect(tool.annotations, tool.name).toBeDefined();
@@ -133,5 +134,28 @@ describe("books writes are off unless the server allows them", () => {
     });
     expect(result.isError).toBe(true);
     expect(JSON.parse((result.content as { text: string }[])[0].text).code).toBe("books_writes_disabled");
+  });
+});
+
+describe("user management is off unless granted", () => {
+  it("is not listed or callable by default", async () => {
+    vi.stubEnv("HERMES_ALLOW_USER_WRITES", "");
+    const client = await connect();
+    const listed = (await client.listTools()).tools.map((t) => t.name);
+    for (const name of USER_WRITE_TOOLS) expect(listed).not.toContain(name);
+    expect(listed).toContain("user_list");
+    const result = await client.callTool({ name: "user_create", arguments: { name: "x", email: "x@example.test", password: "x", role: "ADMIN" } });
+    expect(result.isError).toBe(true);
+    expect((result.content as { text: string }[])[0].text).toContain("user_writes_disabled");
+  });
+
+  it("refuses every user write by default, and leaves reading alone", () => {
+    for (const name of USER_WRITE_TOOLS) {
+      expect(toolRefusal(name, {})?.code, name).toBe("user_writes_disabled");
+      expect(toolRefusal(name, { HERMES_ALLOW_BOOKS_WRITES: "true" })?.code, name).toBe("user_writes_disabled");
+      expect(toolRefusal(name, { HERMES_ALLOW_USER_WRITES: "true" }), name).toBeNull();
+    }
+    expect(toolRefusal("user_list", {})).toBeNull();
+    expect(toolRefusal("user_get", {})).toBeNull();
   });
 });

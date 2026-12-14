@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireProjectAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -61,6 +62,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   await requireProjectAccess(session, data.projectId, "work:edit");
   const tagIds = data.tagIds;
   const milestoneIds = data.milestoneIds;
+  await requireSameProject(data.projectId, { milestoneIds, tagIds });
 
   // Create resource and related records in a transaction
   const resource = await prisma.$transaction(async (tx) => {
