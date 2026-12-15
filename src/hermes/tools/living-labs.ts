@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import {
   livingLabCostCreateSchema, livingLabCostUpdateSchema, livingLabCreateSchema, livingLabUpdateSchema,
 } from "@/schemas/living-lab";
-import { HERMES_ACTOR, recordAudit } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { fromPence, sumPence, toPence } from "@/lib/money";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { DATE_PROP, LIST_SHAPE_PROPS, MAX_BULK_ITEMS, PATCH_NOTE, diffFields, parseFields, pickFields } from "./_shared";
@@ -159,7 +160,7 @@ export function registerLivingLabTools(
           const changes = diffFields(before, after);
           if (changes.totalBudget) {
             await recordAudit(tx, {
-              actor: HERMES_ACTOR, action: "living_lab.update", entityType: "LivingLab", entityId: id, before, after,
+              actor: hermesActor(), action: "living_lab.update", entityType: "LivingLab", entityId: id, before, after,
             });
           }
           return { ...after, totalBudget: Number(after.totalBudget), changes };
@@ -198,7 +199,7 @@ export function registerLivingLabTools(
         await prisma.$transaction(async (tx) => {
           await tx.livingLab.delete({ where: { id } });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "living_lab.delete", entityType: "LivingLab", entityId: id, before: lab,
+            actor: hermesActor(), action: "living_lab.delete", entityType: "LivingLab", entityId: id, before: lab,
           });
         });
         return createToolResponse({ ok: true, deleted: summary });

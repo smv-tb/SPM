@@ -15,10 +15,8 @@ import { clientIp } from "@/lib/client-ip";
 
 export type AuditActor =
   | { type: "USER"; id: string; label: string | null }
-  | { type: "HERMES" }
+  | { type: "HERMES"; label?: string | null }
   | { type: "SYSTEM"; label: string };
-
-export const HERMES_ACTOR: AuditActor = { type: "HERMES" };
 
 export function actorFromSession(session: Session): AuditActor {
   const user = session.user as { id?: unknown; email?: unknown } | undefined;
@@ -110,7 +108,7 @@ export function buildAuditRow(entry: AuditEntry): Prisma.AuditLogUncheckedCreate
   return {
     actorType: actor.type,
     actorId: actor.type === "USER" ? actor.id : null,
-    actorLabel: actor.type === "USER" ? actor.label : actor.type === "SYSTEM" ? actor.label : "hermes",
+    actorLabel: actor.type === "USER" ? actor.label : actor.type === "SYSTEM" ? actor.label : actor.label ? `hermes:${actor.label}` : "hermes",
     action: entry.action,
     entityType: entry.entityType,
     entityId: entry.entityId,

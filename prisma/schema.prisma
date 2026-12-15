@@ -1273,6 +1273,7 @@ model User {
   @@index([isActive])
   @@index([defaultProjectId])
   @@map("users")
+  apiTokens ApiToken[]
 }
 
 /// One-time codes for a lost authenticator. Only a SHA-256 of an 80-bit code is
@@ -1700,4 +1701,29 @@ model CustomFieldValue {
   @@index([definitionId])
   @@index([entityId])
   @@map("custom_field_values")
+}
+
+/// A Hermes (MCP) credential with its own name, scopes, expiry and optional IP allowlist (S4.1).
+/// The secret is shown once at creation; only its SHA-256 is stored. Scopes cannot change: revoke and issue a new one.
+model ApiToken {
+  id          String    @id @default(uuid())
+  name        String
+  /// The 8 hex characters after `svp_` — what the screen and the logs show.
+  prefix      String    @unique
+  /// SHA-256 of the whole token (it is 256 random bits, so a plain hash is enough).
+  tokenHash   String    @unique
+  scopes      String[]
+  /// Exact IPv4/IPv6 addresses or IPv4 CIDR ranges; empty means any address.
+  allowedIps  String[]
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  /// Snapshot of who issued it, which survives the user's deletion.
+  createdByLabel String?
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+  lastUsedAt  DateTime?
+  lastUsedIp  String?
+  revokedAt   DateTime?
+
+  @@map("api_tokens")
 }

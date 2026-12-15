@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { phaseCreateSchema, phaseUpdateSchema, phasesReorderSchema } from "@/schemas/phase";
-import { HERMES_ACTOR, recordAudit } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { DATE_PROP, PATCH_NOTE, diffFields } from "./_shared";
 
@@ -131,7 +132,7 @@ export function registerPhaseTools(
             const before = await tx.fundingRecord.findUniqueOrThrow({ where: { id: fr.id } });
             const after = await tx.fundingRecord.update({ where: { id: fr.id }, data: { phaseId: newPhaseId } });
             await recordAudit(tx, {
-              actor: HERMES_ACTOR, action: "funding.update", entityType: "FundingRecord", entityId: fr.id,
+              actor: hermesActor(), action: "funding.update", entityType: "FundingRecord", entityId: fr.id,
               before, after, reason: `Phase "${phase.name}" deleted`,
             });
           }

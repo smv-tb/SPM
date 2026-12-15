@@ -33,7 +33,8 @@ services:
       AUTH_TRUST_HOST: "true"
       HOSTNAME: "0.0.0.0"
       PORT: "3000"
-      HERMES_API_TOKEN: ${HERMES_API_TOKEN}
+      # Deprecated shared token (read + project + funding edits). Prefer scoped tokens in Settings; leave unset once unused.
+      HERMES_API_TOKEN: ${HERMES_API_TOKEN:-}
       # "true" lets Hermes post journals and reconcile the bank; anything else = drafts only.
       HERMES_ALLOW_BOOKS_WRITES: ${HERMES_ALLOW_BOOKS_WRITES:-}
       # "true" lets Hermes create, change and delete users (including admins); anything else = read only.

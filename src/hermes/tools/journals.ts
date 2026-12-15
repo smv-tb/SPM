@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { HERMES_ACTOR } from "@/lib/audit";
+import { currentPrincipal, hermesActor } from "@/lib/hermes-principal";
+import { SCOPE_MISSING_CODE } from "../scopes";
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from "@/lib/constants";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { AccountingError } from "@/lib/accounting/errors";
@@ -142,6 +143,10 @@ export function registerJournalTools(
           if (args.post === true && !booksWritesAllowed()) {
             return { error: BOOKS_WRITES_DISABLED_MESSAGE, code: BOOKS_WRITES_DISABLED_CODE };
           }
+          // books:draft saves drafts; posting is a different grant.
+          if (args.post === true && !currentPrincipal()?.scopes.has("books:post")) {
+            return { error: 'Posting needs the "books:post" scope; this token may only save drafts.', code: SCOPE_MISSING_CODE, requiredScope: "books:post" };
+          }
           const validation = journalSchema.safeParse({
             ...args,
             date: dateArg(args.date),
@@ -156,7 +161,7 @@ export function registerJournalTools(
             lines: toLineDrafts(data.lines),
           };
           const entry = await prisma.$transaction((tx) =>
-            data.post ? postNewJournal(tx, input, HERMES_ACTOR) : createDraftJournal(tx, input, HERMES_ACTOR)
+            data.post ? postNewJournal(tx, input, hermesActor()) : createDraftJournal(tx, input, hermesActor())
           );
           return serializeEntry(await prisma.journalEntry.findUniqueOrThrow({ where: { id: entry.id }, include: entryInclude }));
         })
@@ -173,7 +178,7 @@ export function registerJournalTools(
     async (args) =>
       tryCatchTool(() =>
         booksResult(async () => {
-          const posted = await prisma.$transaction((tx) => postJournal(tx, String(args.id), HERMES_ACTOR));
+          const posted = await prisma.$transaction((tx) => postJournal(tx, String(args.id), hermesActor()));
           return serializeEntry(await prisma.journalEntry.findUniqueOrThrow({ where: { id: posted.id }, include: entryInclude }));
         })
       )

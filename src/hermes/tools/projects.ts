@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { projectUpdateSchema } from "@/schemas/project";
 import { isPrivateUrl } from "@/lib/ssrf";
-import { HERMES_ACTOR, recordAudit } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { PROJECT_ARCHIVED_MESSAGE } from "@/lib/project-scope";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { DATE_PROP, PATCH_NOTE, diffFields } from "./_shared";
@@ -81,7 +82,7 @@ export function registerProjectTools(
           const after = await tx.project.update({ where: { id }, data });
           if (!before.historicalSpend.equals(after.historicalSpend)) {
             await recordAudit(tx, {
-              actor: HERMES_ACTOR, action: "project.historical_spend", entityType: "Project", entityId: id,
+              actor: hermesActor(), action: "project.historical_spend", entityType: "Project", entityId: id,
               before: { historicalSpend: before.historicalSpend }, after: { historicalSpend: after.historicalSpend },
             });
           }

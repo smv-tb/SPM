@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { changeEndsSessions, newSecurityStamp } from "@/lib/session-validity";
 import { passwordIssues } from "@/lib/password-policy";
-import { HERMES_ACTOR } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { recordUserChanged, recordUserCreated, recordUserDeleted } from "@/lib/user-audit";
 import { alertInBackground, becameAdmin } from "@/lib/security-alerts";
 import { prisma } from "@/lib/prisma";
@@ -75,7 +75,7 @@ export function registerUserTools(
             data: { name, email, password: hashed, mustChangePassword: true, role },
             select: { id: true, email: true, name: true, role: true, isActive: true, mustChangePassword: true, createdAt: true },
           });
-          await recordUserCreated(tx, { actor: HERMES_ACTOR }, created.id, created);
+          await recordUserCreated(tx, { actor: hermesActor() }, created.id, created);
           return created;
         });
         if (becameAdmin(null, user.role)) {
@@ -133,7 +133,7 @@ export function registerUserTools(
         if (changeEndsSessions(existing, { role, isActive, password })) data.securityStamp = newSecurityStamp();
         const updated = await prisma.$transaction(async (tx) => {
           const result = await tx.user.update({ where: { id }, data, select: { ...userSelect, mustChangePassword: true } });
-          await recordUserChanged(tx, { actor: HERMES_ACTOR }, id, existing, result, { passwordReset: Boolean(data.password) });
+          await recordUserChanged(tx, { actor: hermesActor() }, id, existing, result, { passwordReset: Boolean(data.password) });
           return result;
         });
         if (becameAdmin(existing.role, updated.role)) {
@@ -168,7 +168,7 @@ export function registerUserTools(
         }
         await prisma.$transaction(async (tx) => {
           await tx.user.delete({ where: { id: uid } });
-          await recordUserDeleted(tx, { actor: HERMES_ACTOR }, uid, user);
+          await recordUserDeleted(tx, { actor: hermesActor() }, uid, user);
         });
         return createToolResponse({ ok: true });
       });

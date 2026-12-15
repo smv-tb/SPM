@@ -26,7 +26,8 @@ export type SecurityEvent =
   | "mfa.reset"            // an administrator switched off someone's second factor
   | "bank.details_changed" // company or bank-account details that appear on invoices
   | "books.reopened"       // a locked period was re-opened
-  | "api_token.created"    // reserved for S4
+  | "api_token.created"    // a Hermes token was issued (what it may do is in the summary)
+  | "api_token.revoked"    // a Hermes token was switched off
   | "auth.lockout"         // an account locked after repeated failures
   | "auth.admin_new_ip";   // an admin signed in from an address never seen before
 
@@ -50,6 +51,7 @@ const SEVERITY: Record<SecurityEvent, Severity> = {
   "bank.details_changed": "critical",
   "books.reopened": "warning",
   "api_token.created": "warning",
+  "api_token.revoked": "info",
   "auth.lockout": "warning",
   "auth.admin_new_ip": "warning",
 };
@@ -128,4 +130,4 @@ export const becameAdmin = (before: string | null | undefined, after: string): b
 
 /** The actor as a short string for an alert: the user's email, `HERMES`, or the system label. */
 export const actorLabel = (actor: AuditActor): string | null =>
-  actor.type === "HERMES" ? "HERMES" : actor.label;
+  actor.type === "HERMES" ? (actor.label ? `HERMES:${actor.label}` : "HERMES") : actor.label;

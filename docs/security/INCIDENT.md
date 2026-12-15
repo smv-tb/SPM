@@ -44,9 +44,18 @@ users must sign in again. Nothing is lost. Do this first when in doubt.
     openssl rand -hex 32
 
 Put it in `HERMES_API_TOKEN`, redeploy, then update the agent that uses it.
-Sessions held in memory die with the restart. Until scoped tokens exist (S4)
-this one token can read and write everything Hermes covers, so rotate it
-whenever the machine that holds it is lost.
+Sessions held in memory die with the restart. This shared token is deprecated:
+prefer scoped tokens (below) and unset it once nothing uses it. While it is set
+it can read and edit project and funding data, so rotate it whenever the
+machine that holds it is lost.
+
+### A scoped Hermes token
+
+Settings → API tokens → **Revoke**. It stops at once, even on an open
+session, and the revoke is audited. Issue a replacement from the same page
+(needs a second-factor check), with only the scopes the agent needs and the
+address it connects from. Tokens expire (at most a year); the list shows each
+one's last use and address, which is what to check first if one may have leaked.
 
 ### `DATA_ENCRYPTION_KEYS`
 

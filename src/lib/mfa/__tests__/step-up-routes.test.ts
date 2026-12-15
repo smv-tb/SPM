@@ -16,6 +16,7 @@ const GUARDED: Record<string, RegExp> = {
   "books/settings/route.ts": /bankDetailsChanged\([^)]*\)[\s\S]*stepUpGuard\(/,
   "books/bank-accounts/route.ts": /requireBooks\([^)]*stepUp:\s*true/,
   "books/bank-accounts/[id]/route.ts": /accountNumber !== undefined[\s\S]*stepUpGuard\(/,
+  "api-tokens/route.ts": /export const POST[\s\S]*stepUpGuard\(/,
   "users/route.ts": /export const POST[\s\S]*stepUpGuard\(/,
   "users/[id]/route.ts": /changeEndsSessions\([^)]*\)[\s\S]*stepUpGuard\([\s\S]*export const DELETE[\s\S]*stepUpGuard\(/,
   "users/[id]/mfa/reset/route.ts": /stepUpGuard\(/,

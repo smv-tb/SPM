@@ -40,7 +40,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
   if (hasPermission(session, "books:view")) workspace.push({ href: "/books/settings", label: "Books settings" });
   groups.push({ label: "Workspace", items: workspace });
   if (canManageUsers) {
-    groups.push({ label: "Admin", items: [{ href: "/settings/admin/users", label: "Users" }] });
+    groups.push({ label: "Admin", items: [{ href: "/settings/admin/users", label: "Users" }, { href: "/settings/admin/api-tokens", label: "API tokens" }] });
   }
 
   return (
