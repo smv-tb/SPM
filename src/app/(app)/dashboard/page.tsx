@@ -13,6 +13,13 @@ import { buildRecommendations } from "@/lib/recommendations";
 import { ORGANIZATION_NAME, DEFAULT_LOCALE, DEFAULT_DATE_FORMAT } from "@/lib/constants";
 import Link from "next/link";
 import { resolveProjectScope } from "@/lib/current-project";
+import { prisma } from "@/lib/prisma";
+import { hasPermission } from "@/lib/permissions";
+import { BUSINESS_TIME_ZONE } from "@/lib/constants";
+import { calendarDateKey } from "@/lib/accounting/dates";
+import { COMPANY_SETTINGS_ID } from "@/lib/accounting/posting";
+import { vatThresholdNotice } from "@/lib/accounting/vat-threshold";
+import { loadVatThreshold } from "@/lib/accounting/vat-threshold-query";
 
 export const metadata: Metadata = {
   title: "Project Dashboard",
@@ -25,6 +32,15 @@ export default async function DashboardPage() {
   const scope = await resolveProjectScope(session.user!.id!, { allowAll: true });
   if (!scope) redirect("/settings/projects");
   const { kpis, milestones } = await getDashboardData(scope);
+  // Company-wide, so it shows whichever project is picked, to people who see the books.
+  let vatWarning: { title: string; detail: string } | null = null;
+  if (hasPermission(session, "books:view")) {
+    const settings = await prisma.companySettings.findUnique({ where: { id: COMPANY_SETTINGS_ID } });
+    if (!settings?.vatRegistered) {
+      const threshold = await loadVatThreshold(prisma, calendarDateKey(new Date(), BUSINESS_TIME_ZONE));
+      if (threshold.status !== "ok") vatWarning = vatThresholdNotice(threshold);
+    }
+  }
   const scopeLabel = scope.kind === "all" ? `All projects (${scope.projects.length})` : scope.project.name;
   const completionPct = kpis.totalTasks > 0 ? Math.round((kpis.done / kpis.totalTasks) * 100) : 0;
   const spendPct = kpis.totalEstBudget > 0 ? Math.round((kpis.totalActualSpend / kpis.totalEstBudget) * 100) : 0;
@@ -48,6 +64,16 @@ export default async function DashboardPage() {
       <Topbar title="Project Dashboard" subtitle={`${ORGANIZATION_NAME} · ${scopeLabel}`} breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }]} />
 
       <main className="flex-1 overflow-auto px-8 py-8 space-y-8 max-w-[1440px]">
+        {vatWarning && (
+          <section role="alert" className="rounded-xl bg-warning/10 p-6">
+            <h2 className="text-base font-semibold text-foreground">{vatWarning.title}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{vatWarning.detail}</p>
+            <Link href="/books" className="mt-2 inline-block text-sm font-semibold text-primary underline underline-offset-2">
+              Open accounting
+            </Link>
+          </section>
+        )}
+
         {/* KPI Header — 3 hero cards */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {/* Overall Progress */}

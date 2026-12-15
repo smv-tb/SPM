@@ -17,6 +17,8 @@ import { AlertTriangle, BookOpen, FileSpreadsheet, Hourglass, Percent, Scale, Tr
 import { settlementInclude } from "@/lib/accounting/settlement";
 import { OPEN_BILL_STATUSES } from "@/lib/accounting/bill";
 import { missingReceiptSummary } from "@/lib/accounting/receipts-query";
+import { vatThresholdNotice } from "@/lib/accounting/vat-threshold";
+import { loadVatThreshold } from "@/lib/accounting/vat-threshold-query";
 
 export default async function BooksPage() {
   const session = await auth();
@@ -107,6 +109,7 @@ export default async function BooksPage() {
     0
   );
   const overdueBills = openBills.filter((b) => ledgerDateKey(b.dueDate) < todayKey);
+  const vatThreshold = settings?.vatRegistered ? null : await loadVatThreshold(prisma, todayKey);
 
   // Most urgent first; an item with nothing to do shows as clear rather than disappearing.
   const attention: { key: string; count: number; title: string; detail: string; href: string; action: string }[] = [
@@ -180,6 +183,18 @@ export default async function BooksPage() {
       action: "Open credit notes",
     },
   ];
+  if (vatThreshold) {
+    const item = {
+      key: "vat-threshold",
+      count: vatThreshold.status === "ok" ? 0 : 1,
+      ...vatThresholdNotice(vatThreshold),
+      href: "/books/profit-and-loss",
+      action: "Check sales",
+    };
+    // A warning goes to the top; otherwise it is the last thing on the list.
+    if (item.count) attention.unshift(item);
+    else attention.push(item);
+  }
 
   const reports = [
     { href: "/books/aged-debtors", icon: Hourglass, label: "Aged debtors", detail: `${formatPence(owed)} owed` },
