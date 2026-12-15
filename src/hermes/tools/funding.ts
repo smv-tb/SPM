@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { fundingSchema, fundingUpdateSchema } from "@/schemas/funding";
 import { computeFundingForecast, computeSecuredCash } from "@/lib/funding";
-import { HERMES_ACTOR, recordAudit } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { parsePagination, paginateResponse, PATCH_NOTE, diffFields } from "./_shared";
 
@@ -123,7 +124,7 @@ export function registerFundingTools(
             },
           });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "funding.create", entityType: "FundingRecord", entityId: created.id, after: created,
+            actor: hermesActor(), action: "funding.create", entityType: "FundingRecord", entityId: created.id, after: created,
           });
           return created;
         });
@@ -157,7 +158,7 @@ export function registerFundingTools(
           if (!existing) return null;
           const updated = await tx.fundingRecord.update({ where: { id }, data: validation.data });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "funding.update", entityType: "FundingRecord", entityId: id,
+            actor: hermesActor(), action: "funding.update", entityType: "FundingRecord", entityId: id,
             before: existing, after: updated,
           });
           return { ...updated, changes: diffFields(existing, updated) };
@@ -180,7 +181,7 @@ export function registerFundingTools(
           if (!existing) return false;
           await tx.fundingRecord.delete({ where: { id: recordId } });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "funding.delete", entityType: "FundingRecord", entityId: recordId, before: existing,
+            actor: hermesActor(), action: "funding.delete", entityType: "FundingRecord", entityId: recordId, before: existing,
           });
           return true;
         });

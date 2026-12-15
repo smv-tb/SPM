@@ -6,8 +6,8 @@ import {
   diffForAudit,
   requestIp,
   toAuditJson,
-  HERMES_ACTOR,
 } from "@/lib/audit";
+import { hermesActor, runAsPrincipal } from "@/lib/hermes-principal";
 
 /** Mimics decimal.js's shape without importing @prisma/client. */
 const decimal = (str: string) => ({ s: 1, e: 0, d: [0], toFixed: () => str });
@@ -64,7 +64,7 @@ describe("buildAuditRow", () => {
 
   it("stores a full snapshot for deletes", () => {
     const row = buildAuditRow({
-      actor: HERMES_ACTOR,
+      actor: hermesActor(),
       action: "funding.delete",
       entityType: "FundingRecord",
       entityId: "f1",
@@ -73,6 +73,13 @@ describe("buildAuditRow", () => {
     expect(row).toMatchObject({ actorType: "HERMES", actorId: null, actorLabel: "hermes" });
     expect(row.before).toEqual({ id: "f1", tranches: [{ id: "t1" }] });
     expect("after" in row).toBe(false);
+  });
+
+  it("names the token Hermes is acting as", () => {
+    const row = runAsPrincipal({ tokenId: "t1", name: "n8n-reader", scopes: new Set(["read"]) }, () =>
+      buildAuditRow({ actor: hermesActor(), action: "funding.delete", entityType: "FundingRecord", entityId: "f1", before: { id: "f1" } })
+    );
+    expect(row).toMatchObject({ actorType: "HERMES", actorId: null, actorLabel: "hermes:n8n-reader" });
   });
 
   it("diffs updates", () => {

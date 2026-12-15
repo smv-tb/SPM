@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { fundingTrancheSchema, fundingTrancheUpdateSchema, fundingTrancheReceiveSchema } from "@/schemas/funding-tranche";
 import { summarizeTranches } from "@/lib/funding";
-import { HERMES_ACTOR, recordAudit } from "@/lib/audit";
+import { recordAudit } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { PATCH_NOTE, diffFields } from "./_shared";
 import { ALREADY_RECEIVED, RECEIVABLE_STATUSES, receiveTranche } from "@/lib/funding-tranches";
@@ -53,7 +54,7 @@ export function registerFundingTrancheTools(
             },
           });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "tranche.create", entityType: "FundingTranche", entityId: created.id, after: created,
+            actor: hermesActor(), action: "tranche.create", entityType: "FundingTranche", entityId: created.id, after: created,
           });
           return created;
         });
@@ -95,7 +96,7 @@ export function registerFundingTrancheTools(
           if (count === 0) return "received" as const;
           const updated = await tx.fundingTranche.findUniqueOrThrow({ where: { id } });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "tranche.update", entityType: "FundingTranche", entityId: id,
+            actor: hermesActor(), action: "tranche.update", entityType: "FundingTranche", entityId: id,
             before: existing, after: updated,
           });
           return { ...updated, changes: diffFields(existing, updated) };
@@ -118,7 +119,7 @@ export function registerFundingTrancheTools(
           if (!existing) return null;
           await tx.fundingTranche.delete({ where: { id } });
           await recordAudit(tx, {
-            actor: HERMES_ACTOR, action: "tranche.delete", entityType: "FundingTranche", entityId: id, before: existing,
+            actor: hermesActor(), action: "tranche.delete", entityType: "FundingTranche", entityId: id, before: existing,
           });
           return existing;
         });
@@ -140,7 +141,7 @@ export function registerFundingTrancheTools(
           const outcome = await receiveTranche(tx, id, validation.data.receivedDate ?? new Date());
           if (outcome.kind === "received") {
             await recordAudit(tx, {
-              actor: HERMES_ACTOR, action: "tranche.receive", entityType: "FundingTranche", entityId: id,
+              actor: hermesActor(), action: "tranche.receive", entityType: "FundingTranche", entityId: id,
               before: outcome.before, after: outcome.after,
             });
           }

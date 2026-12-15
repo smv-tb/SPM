@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { HERMES_RATE_LIMIT } from "@/lib/rate-limit";
 import { APP_VERSION } from "@/lib/version";
+import { currentPrincipal } from "@/lib/hermes-principal";
 import { booksWritesAllowed, userWritesAllowed } from "../tool-policy";
 import { tryCatchTool, createToolResponse, defineTool } from "../errors";
 import { MAX_BULK_ITEMS } from "./_shared";
@@ -31,6 +32,7 @@ export function registerGeneralTools(
           timestamp: new Date().toISOString(),
           booksWrites: booksWritesAllowed(),
           userWrites: userWritesAllowed(),
+          token: { name: currentPrincipal()?.name ?? null, scopes: [...(currentPrincipal()?.scopes ?? [])].sort() },
           limits: {
             requestsPerWindow: HERMES_RATE_LIMIT.max,
             windowSeconds: HERMES_RATE_LIMIT.windowMs / 1000,

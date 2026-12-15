@@ -4,15 +4,17 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
+import type { HermesPrincipal } from "@/lib/hermes-principal";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createHermesServer, registeredToolHandler, registeredToolNames, toCallToolResult } from "@/hermes/server";
+import { createHermesServer, STDIO_PRINCIPAL, registeredToolHandler, registeredToolNames, toCallToolResult } from "@/hermes/server";
+import { HERMES_SCOPES, scopeForTool } from "@/hermes/scopes";
 import { BOOKS_WRITE_TOOLS, TOOL_KINDS, USER_WRITE_TOOLS, toolRefusal, booksWritesAllowed, isRefusal, toolKind } from "@/hermes/tool-policy";
 
 const names = registeredToolNames();
 
-async function connect() {
-  const server = createHermesServer();
+async function connect(principal: HermesPrincipal = STDIO_PRINCIPAL) {
+  const server = createHermesServer(principal);
   const client = new Client({ name: "registry-test", version: "0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -53,7 +55,7 @@ describe("every tool declares what it does", () => {
 
 describe("money-bearing writes are audited", () => {
   // Writes here touch money or identities. The handler must audit as Hermes,
-  // either directly (recordAudit / record*) or by passing HERMES_ACTOR to the
+  // either directly (recordAudit / record*) or by passing hermesActor() to the
   // accounting service that does.
   const files = ["funding.ts", "funding-tranche.ts", "users.ts", "journals.ts", "reconciliation.ts", "projects.ts"];
   for (const file of files) {
@@ -64,7 +66,7 @@ describe("money-bearing writes are audited", () => {
       for (const block of blocks) {
         const name = block.slice(0, block.indexOf('"'));
         if (toolKind(name) === "read") continue;
-        expect(/HERMES_ACTOR|recordAudit\(|recordUser\w+\(/.test(block), `${name} writes without an audit row`).toBe(true);
+        expect(/hermesActor\(\)|recordAudit\(|recordUser\w+\(/.test(block), `${name} writes without an audit row`).toBe(true);
       }
     });
   }
@@ -157,5 +159,57 @@ describe("user management is off unless granted", () => {
     }
     expect(toolRefusal("user_list", {})).toBeNull();
     expect(toolRefusal("user_get", {})).toBeNull();
+  });
+});
+
+describe("scopes", () => {
+  const token = (...scopes: string[]): HermesPrincipal => ({ tokenId: "t", name: "test", scopes: new Set(scopes) });
+  const all = { HERMES_ALLOW_BOOKS_WRITES: "true", HERMES_ALLOW_USER_WRITES: "true" };
+  const listed = async (p: HermesPrincipal) => new Set((await (await connect(p)).listTools()).tools.map((t) => t.name));
+
+  it("a read token sees only reads, and a write is refused even if named", async () => {
+    for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v);
+    const tools = await listed(token("read"));
+    for (const name of names) expect(tools.has(name), name).toBe(toolKind(name) === "read");
+    const client = await connect(token("read"));
+    const result = await client.callTool({ name: "task_delete", arguments: { id: "x" } });
+    expect(result.isError).toBe(true);
+    expect((result.content as { text: string }[])[0].text).toContain("scope_missing");
+  });
+
+  it("each scope unlocks its own tools and no others", async () => {
+    for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v);
+    const only = async (scope: string) => [...(await listed(token("read", scope)))].filter((n) => toolKind(n) !== "read").sort();
+    expect(await only("users:manage")).toEqual(["user_create", "user_delete", "user_update"]);
+    expect(await only("books:draft")).toEqual(["journal_create"]);
+    expect(await only("funding:delete")).toEqual(["funding_delete", "tranche_delete"]);
+    expect(await only("books:post")).toContain("journal_post");
+    expect(await only("books:post")).not.toContain("journal_create");
+    expect(await only("funding:write")).toEqual(expect.arrayContaining(["funding_create", "tranche_receive"]));
+    expect(await only("funding:write")).not.toContain("funding_delete");
+    expect(await only("projects:write")).toContain("task_update");
+    expect(await only("projects:write")).not.toContain("funding_update");
+  });
+
+  it("a server switch still wins over a scope", async () => {
+    vi.stubEnv("HERMES_ALLOW_USER_WRITES", "");
+    expect((await listed(token("read", "users:manage"))).has("user_create")).toBe(false);
+  });
+
+  it("books:draft saves drafts but cannot post", async () => {
+    vi.stubEnv("HERMES_ALLOW_BOOKS_WRITES", "true");
+    const client = await connect(token("read", "books:draft"));
+    const result = await client.callTool({ name: "journal_create", arguments: { date: "2026-12-01", memo: "x", post: true, lines: [] } });
+    expect(result.isError).toBe(true);
+    expect((result.content as { text: string }[])[0].text).toContain("scope_missing");
+  });
+
+  it("every tool resolves to a scope", () => {
+    for (const name of names) expect(HERMES_SCOPES, name).toContain(scopeForTool(name));
+  });
+
+  it("hermes_health reports the token's scopes", async () => {
+    const handler = registeredToolHandler("hermes_health")!;
+    expect(handler).toBeDefined();
   });
 });

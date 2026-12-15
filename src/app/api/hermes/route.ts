@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createHermesServer } from "@/hermes/server";
-import { withHermesAuth, extractBearerToken } from "@/hermes/auth";
+import { withHermesAuth } from "@/hermes/auth";
+import { MAX_SESSIONS_PER_TOKEN } from "@/hermes/api-tokens";
 
 export const dynamic = "force-dynamic";
 
 interface HermesSession {
+  /** The token that opened it (null: the legacy shared token). Another token may not use it. */
+  tokenId: string | null;
   server: Server;
   transport: WebStandardStreamableHTTPServerTransport;
   lastSeen: number;
@@ -26,6 +29,15 @@ function pruneIdleSessions(): void {
   }
 }
 
+/** At most MAX_SESSIONS_PER_TOKEN per token: opening one more closes the longest idle, so an agent that reconnects in a loop cannot pile them up or lock itself out. */
+function evictOldestSessions(tokenId: string | null): void {
+  const mine = [...sessions.entries()].filter(([, s]) => s.tokenId === tokenId).sort((a, b) => a[1].lastSeen - b[1].lastSeen);
+  for (const [sid, s] of mine.slice(0, Math.max(0, mine.length - (MAX_SESSIONS_PER_TOKEN - 1)))) {
+    sessions.delete(sid);
+    void s.transport.close();
+  }
+}
+
 function unauthorized(message: string): Response {
   return new Response(JSON.stringify({ error: message }), {
     status: 401,
@@ -41,20 +53,26 @@ function badRequest(message: string): Response {
 }
 
 async function handleMcpRequest(req: Request): Promise<Response> {
-  const auth = withHermesAuth(extractBearerToken(req));
+  const auth = await withHermesAuth(req);
   if (!auth.ok) return unauthorized(auth.error);
+  const { principal } = auth;
 
   pruneIdleSessions();
 
   const sessionId = req.headers.get("mcp-session-id") ?? undefined;
   let session = sessionId ? sessions.get(sessionId) : undefined;
 
+  // A session belongs to the token that opened it. Another token gets the same
+  // answer as for a session that does not exist.
+  if (session && session.tokenId !== principal.tokenId) session = undefined;
+
   if (!session) {
     if (req.method !== "POST") {
       return badRequest("Bad Request: no valid session found for this request");
     }
 
-    const server = createHermesServer();
+    evictOldestSessions(principal.tokenId);
+    const server = createHermesServer(principal);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sid) => {
@@ -65,7 +83,7 @@ async function handleMcpRequest(req: Request): Promise<Response> {
         sessions.delete(sid);
       },
     });
-    session = { server, transport, lastSeen: Date.now() };
+    session = { tokenId: principal.tokenId, server, transport, lastSeen: Date.now() };
     await server.connect(transport);
     return transport.handleRequest(req);
   }

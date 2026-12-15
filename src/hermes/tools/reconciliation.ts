@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { bankAccountNumberContext, maskNumber, openNumber } from "@/lib/accounting/bank-numbers";
-import { HERMES_ACTOR } from "@/lib/audit";
+import { hermesActor } from "@/lib/hermes-principal";
 import {
   reconcileView,
   reconcile,
@@ -54,7 +54,7 @@ export function registerReconciliationTools(
           return reconcile(
             tx,
             { bankAccountId, statementLineIds, journalLineIds, method },
-            HERMES_ACTOR
+            hermesActor()
           );
         });
         return createToolResponse(result);
@@ -84,7 +84,7 @@ export function registerReconciliationTools(
           return reconcileWithInvoices(
             tx,
             { bankAccountId, statementLineId, invoiceIds, method },
-            HERMES_ACTOR
+            hermesActor()
           );
         });
         return createToolResponse(result);
@@ -114,7 +114,7 @@ export function registerReconciliationTools(
           return createAndReconcile(
             tx,
             { bankAccountId, statementLineId, accountId, memo },
-            HERMES_ACTOR
+            hermesActor()
           );
         });
         return createToolResponse(result);
@@ -135,7 +135,7 @@ export function registerReconciliationTools(
       return tryCatchTool(async () => {
         const reconciliationId = String(args.reconciliationId);
         await prisma.$transaction(async (tx) => {
-          await unreconcile(tx, reconciliationId, HERMES_ACTOR);
+          await unreconcile(tx, reconciliationId, hermesActor());
         });
         return createToolResponse({ ok: true });
       });
@@ -155,7 +155,7 @@ export function registerReconciliationTools(
       return tryCatchTool(async () => {
         const bankAccountId = String(args.bankAccountId);
         const result = await prisma.$transaction(async (tx) => {
-          return autoReconcile(tx, bankAccountId, HERMES_ACTOR);
+          return autoReconcile(tx, bankAccountId, hermesActor());
         });
         return createToolResponse(result);
       });
