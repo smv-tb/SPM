@@ -1,4 +1,5 @@
 export const dynamic = "force-dynamic";
+import { requireSameProject } from "@/lib/project-refs";
 import { requireEntityAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
@@ -72,6 +73,8 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
 
   // Extract tagIds and milestoneIds from the data
   const { tagIds, milestoneIds, ...updateFields } = data as Record<string, unknown> & { tagIds?: string[]; milestoneIds?: string[] };
+
+  await requireSameProject(existing.projectId, { projectId: data.projectId, milestoneIds, tagIds });
 
   // Update resource and related records in a transaction
   await prisma.$transaction(async (tx) => {

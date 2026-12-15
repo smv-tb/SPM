@@ -1,3 +1,4 @@
+import { requireSameProject } from "@/lib/project-refs";
 import { requireEntityAccess, requireProjectAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -63,29 +64,18 @@ async function handleUpdateTask(req: NextRequest, { params }: RouteContext) {
 
   const data = validation.data;
 
-  // Validate milestoneId if provided
-  if (data.milestoneId !== undefined) {
-    const milestone = await prisma.milestone.findUnique({ where: { id: data.milestoneId } });
-    if (!milestone) {
-      return NextResponse.json({ error: "Milestone not found" }, { status: 404 });
-    }
-    // Moving work into another project needs a say in that project too.
-    await requireProjectAccess(session, milestone.projectId, "work:edit");
-  }
-
-  // Validate resourceId if provided
-  if (data.resourceId !== undefined && data.resourceId !== null) {
-    const resource = await prisma.resource.findUnique({ where: { id: data.resourceId } });
-    if (!resource) {
-      return NextResponse.json({ error: "Resource not found", resourceId: data.resourceId }, { status: 404 });
-    }
-    await requireProjectAccess(session, resource.projectId, "work:edit");
-  }
-
-  // Get the original task to check if milestone changed
   const originalTask = await prisma.task.findUnique({
     where: { id },
     select: { milestoneId: true, projectId: true },
+  });
+  if (!originalTask) return NextResponse.json({ error: "Task not found" }, { status: 404 });
+
+  // The task stays in its project, and so does everything it names.
+  await requireSameProject(originalTask.projectId, {
+    projectId: data.projectId,
+    milestoneIds: [data.milestoneId],
+    resourceId: data.resourceId,
+    tagIds: data.tagIds,
   });
 
   // Extract valid Task fields only (exclude fields that aren't part of the Task model)
@@ -159,7 +149,7 @@ async function handleUpdateTask(req: NextRequest, { params }: RouteContext) {
       milestoneIdsToUpdate.add(task.milestoneId);
 
       // If milestone changed, update both old and new milestones
-      if (originalTask && originalTask.milestoneId !== task.milestoneId) {
+      if (originalTask.milestoneId !== task.milestoneId) {
         milestoneIdsToUpdate.add(originalTask.milestoneId);
       }
 
@@ -176,7 +166,7 @@ async function handleUpdateTask(req: NextRequest, { params }: RouteContext) {
       revalidatePath(`/milestones/${result.milestone.id}`);
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(sanitizeTaskAssignments([result], session)[0]);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       // P2025: record not found — can be from optimistic concurrency or actual missing record

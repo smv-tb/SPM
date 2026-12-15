@@ -1,3 +1,4 @@
+import { requireSameProject } from "@/lib/project-refs";
 import { requireEntityAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -53,6 +54,9 @@ async function handleUpdateMilestone(req: NextRequest, { params }: RouteContext)
 
   const data = validation.data;
   const { updatedAt, ...milestoneFields } = data;
+  const current = await prisma.milestone.findUnique({ where: { id }, select: { projectId: true } });
+  if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  await requireSameProject(current.projectId, { phaseId: data.phaseId, milestoneIds: [data.parentId] });
   const updateData: Record<string, unknown> = {};
 
   if (milestoneFields.code !== undefined) updateData.code = milestoneFields.code;

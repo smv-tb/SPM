@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
-import { requireProjectAccess } from "@/lib/project-access";
+import { requireRecordInProject } from "@/lib/project-refs";
+import { accessibleProjectIds, requireProjectAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma, CustomFieldModule } from "@prisma/client";
 import { auth } from "@/lib/auth";
@@ -49,8 +50,10 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
     return NextResponse.json({ error: "entityId is required" }, { status: 400 });
   }
 
+  // Only values of fields in projects the caller may open.
+  const open = await accessibleProjectIds(session.user!.id!);
   const values = await prisma.customFieldValue.findMany({
-    where: { entityId },
+    where: { entityId, ...(open ? { definition: { projectId: { in: open } } } : {}) },
     include: {
       definition: {
         select: {
@@ -145,7 +148,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   // Validate definitions exist and belong to the same project
   const definitions = await prisma.customFieldDefinition.findMany({
     where: { id: { in: definitionIds } },
-    select: { id: true, projectId: true, fieldType: true },
+    select: { id: true, projectId: true, fieldType: true, module: true },
   });
 
   if (definitions.length !== definitionIds.length) {
@@ -161,6 +164,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   }
 
   for (const definitionProject of defProjectIds) await requireProjectAccess(session, definitionProject, "work:edit");
+
+  for (const d of definitions) await requireRecordInProject(d.projectId, d.module, entityId);
 
   if (projectId && !defProjectIds.has(projectId)) {
     return NextResponse.json(

@@ -1,3 +1,4 @@
+import { requireSameProject } from "@/lib/project-refs";
 import { requireEntityAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -31,6 +32,8 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   }
 
   const data = validation.data;
+  const current = await prisma.fundingRecord.findUnique({ where: { id }, select: { projectId: true } });
+  if (current) await requireSameProject(current.projectId, { projectId: data.projectId, phaseId: data.phaseId });
 
   const record = await prisma.$transaction(async (tx) => {
     const existing = await tx.fundingRecord.findUnique({ where: { id } });
