@@ -14,6 +14,17 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.3.3",
+    date: "2026-12-15",
+    highlights: [
+      "Hermes tokens: administrators can now issue separate tokens for the Hermes assistant under Settings → API tokens. Each one has a name, an expiry date and only the permissions it needs (read, edit project data, edit or delete funding, draft or post journals, manage users), can be limited to the addresses it connects from, and can be revoked at once. Changes the assistant makes now show which token made them. The old shared token still works for now, but can no longer delete funding, post to the books or manage users: create a scoped token and then remove it.",
+      "Hermes can no longer create, change or delete users unless the server is explicitly set to allow it, so a leaked token cannot make an administrator.",
+      "Projects are kept apart more strictly: a task, resource, milestone or funding record can no longer be linked to another project's phases, milestones, resources or tags, and custom field values of a project you cannot open are no longer returned.",
+      "Task owners' email addresses are no longer shown to people who may not see them when a task is created or edited.",
+      "Dependency updates for two security advisories (they affect Windows only).",
+    ],
+  },
+  {
     version: "0.3.2",
     date: "2026-12-10",
     highlights: [
