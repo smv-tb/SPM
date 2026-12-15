@@ -21,6 +21,7 @@ export const RELEASES: Release[] = [
       "Hermes can no longer create, change or delete users unless the server is explicitly set to allow it, so a leaked token cannot make an administrator.",
       "Projects are kept apart more strictly: a task, resource, milestone or funding record can no longer be linked to another project's phases, milestones, resources or tags, and custom field values of a project you cannot open are no longer returned.",
       "Task owners' email addresses are no longer shown to people who may not see them when a task is created or edited.",
+      "VAT registration warning: until the company is VAT registered, the Books overview and the dashboard now warn when the last 12 months of sales (grant income left out) reach 80% of the £90,000 threshold, so there is time to register.",
       "Dependency updates for two security advisories (they affect Windows only).",
     ],
   },
