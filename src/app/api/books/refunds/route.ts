@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { parseAmount } from "@/lib/accounting/input";
 import { recordRefund } from "@/lib/accounting/payments";
@@ -21,23 +21,19 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    const refund = await prisma.$transaction(async (tx) =>
-      recordRefund(
-        tx,
-        {
-          source: data.source,
-          date: toLedgerDate(data.date),
-          amount: data.amount === undefined || data.amount === "" ? undefined : parseAmount(data.amount),
-          bankAccountId: data.bankAccountId,
-          reference: data.reference,
-          notes: data.notes,
-        },
-        guard.ctx.actor
-      )
-    );
-    return NextResponse.json(serializePayment(refund), { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+  const refund = await prisma.$transaction(async (tx) =>
+    recordRefund(
+      tx,
+      {
+        source: data.source,
+        date: toLedgerDate(data.date),
+        amount: data.amount === undefined || data.amount === "" ? undefined : parseAmount(data.amount),
+        bankAccountId: data.bankAccountId,
+        reference: data.reference,
+        notes: data.notes,
+      },
+      guard.ctx.actor
+    )
+  );
+  return NextResponse.json(serializePayment(refund), { status: 201 });
 });

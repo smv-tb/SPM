@@ -80,6 +80,6 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
         new AccountingError("CODE_TAKEN", `Code ${code} is already used by another item`, 409)
       );
     }
-    return booksError(error);
+    throw error;
   }
 });

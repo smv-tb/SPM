@@ -5,6 +5,7 @@ import { hasPermission, type Permission } from "@/lib/permissions";
 import { actorFromSession, requestIp, type AuditActor } from "@/lib/audit";
 import { stepUpGuard } from "@/lib/mfa/step-up";
 import { AccountingError } from "@/lib/accounting/errors";
+import { accountingErrorResponse } from "@/lib/api-errors";
 
 /**
  * Shared entry/exit plumbing for the /api/books routes: one place that decides
@@ -50,17 +51,12 @@ export async function requireBooks(
 }
 
 /**
- * Turns an AccountingError into its response, keeping the per-line problems so
- * the form can point at the offending row. Anything else is rethrown for
- * `withErrorHandler`, which logs it and returns a generic 500.
+ * Turns an AccountingError into its response; anything else is rethrown.
+ * Routes wrapped in `withErrorHandler` don't need this — it does the same for
+ * any AccountingError a handler throws. Kept for code outside that wrapper.
  */
 export function booksError(error: unknown): NextResponse {
-  if (error instanceof AccountingError) {
-    return NextResponse.json(
-      { error: error.message, code: error.code, problems: error.problems },
-      { status: error.status }
-    );
-  }
+  if (error instanceof AccountingError) return accountingErrorResponse(error);
   throw error;
 }
 

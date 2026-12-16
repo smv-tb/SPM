@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { toLineDrafts } from "@/lib/accounting/input";
 import { deleteDraftJournal, updateDraftJournal } from "@/lib/accounting/posting";
@@ -42,26 +42,22 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    await prisma.$transaction((tx) =>
-      updateDraftJournal(
-        tx,
-        id,
-        {
-          date: toLedgerDate(data.date),
-          memo: data.memo,
-          reference: data.reference ?? null,
-          lines: toLineDrafts(data.lines),
-        },
-        guard.ctx.actor
-      )
-    );
+  await prisma.$transaction((tx) =>
+    updateDraftJournal(
+      tx,
+      id,
+      {
+        date: toLedgerDate(data.date),
+        memo: data.memo,
+        reference: data.reference ?? null,
+        lines: toLineDrafts(data.lines),
+      },
+      guard.ctx.actor
+    )
+  );
 
-    const full = await prisma.journalEntry.findUniqueOrThrow({ where: { id }, include: detailInclude });
-    return NextResponse.json(serializeEntry(full));
-  } catch (error) {
-    return booksError(error);
-  }
+  const full = await prisma.journalEntry.findUniqueOrThrow({ where: { id }, include: detailInclude });
+  return NextResponse.json(serializeEntry(full));
 });
 
 export const DELETE = withErrorHandler(async (req: NextRequest, { params }: RouteContext) => {
@@ -69,10 +65,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    await prisma.$transaction((tx) => deleteDraftJournal(tx, id, guard.ctx.actor));
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  await prisma.$transaction((tx) => deleteDraftJournal(tx, id, guard.ctx.actor));
+  return NextResponse.json({ ok: true });
 });

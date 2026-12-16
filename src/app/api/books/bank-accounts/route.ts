@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { bankPosition, createBankAccount } from "@/lib/accounting/statements";
 import { serializeBankAccount } from "@/lib/accounting/serialize";
 import { bankAccountCreateSchema } from "@/schemas/books";
@@ -28,19 +28,15 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   const validation = bankAccountCreateSchema.safeParse(await req.json());
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
-  try {
-    const account = await prisma.$transaction((tx) => createBankAccount(tx, validation.data, guard.ctx.actor));
-    // A card is not somewhere customers are asked to pay, so it is not a change of bank details.
-    if (account.kind === "BANK") {
-      alertInBackground({
-        event: "bank.details_changed",
-        summary: `A bank account was added: ${account.name}`,
-        actor: actorLabel(guard.ctx.actor),
-        ipAddress: guard.ctx.ipAddress,
-      });
-    }
-    return NextResponse.json({ id: account.id }, { status: 201 });
-  } catch (error) {
-    return booksError(error);
+  const account = await prisma.$transaction((tx) => createBankAccount(tx, validation.data, guard.ctx.actor));
+  // A card is not somewhere customers are asked to pay, so it is not a change of bank details.
+  if (account.kind === "BANK") {
+    alertInBackground({
+      event: "bank.details_changed",
+      summary: `A bank account was added: ${account.name}`,
+      actor: actorLabel(guard.ctx.actor),
+      ipAddress: guard.ctx.ipAddress,
+    });
   }
+  return NextResponse.json({ id: account.id }, { status: 201 });
 });

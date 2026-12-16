@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, requireBooks } from "@/lib/books-api";
+import { requireBooks } from "@/lib/books-api";
 import { previewStatement } from "@/lib/accounting/statements";
 import { readStatementUpload } from "@/lib/statement-upload";
 
@@ -15,18 +15,14 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    const upload = await readStatementUpload(req);
-    // Fingerprints are an implementation detail of the import, not the page's business.
-    const { fingerprints: _fingerprints, ...preview } = await previewStatement(
-      prisma,
-      id,
-      upload.bytes,
-      upload.profile
-    );
-    void _fingerprints;
-    return NextResponse.json({ fileName: upload.fileName, ...preview });
-  } catch (error) {
-    return booksError(error);
-  }
+  const upload = await readStatementUpload(req);
+  // Fingerprints are an implementation detail of the import, not the page's business.
+  const { fingerprints: _fingerprints, ...preview } = await previewStatement(
+    prisma,
+    id,
+    upload.bytes,
+    upload.profile
+  );
+  void _fingerprints;
+  return NextResponse.json({ fileName: upload.fileName, ...preview });
 });

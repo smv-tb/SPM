@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 vi.mock("@/lib/auth", () => ({ auth: vi.fn() }));
 
 import { withErrorHandler } from "@/lib/api-errors";
+import { AccountingError } from "@/lib/accounting/errors";
 
 const failing = (error: unknown) =>
   withErrorHandler(async () => {
@@ -51,6 +52,19 @@ describe("withErrorHandler", () => {
 
     expect(body.details).toEqual({ debugMessage: "boom" });
     expect(body.errorId).toBeDefined();
+  });
+
+  it("answers a broken accounting rule with its status, code and problems, without logging", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const problems = [{ code: "UNBALANCED", message: "Debits and credits differ", line: 2 }];
+
+    const res = await failing(new AccountingError("UNBALANCED", "Journal does not balance", 422, problems))(request());
+    const body = await res.json();
+
+    expect(res.status).toBe(422);
+    expect(body).toEqual({ error: "Journal does not balance", code: "UNBALANCED", problems });
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("reports a pending migration as 503 with an id", async () => {

@@ -3,7 +3,7 @@ export const runtime = "nodejs";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, requireBooks } from "@/lib/books-api";
+import { requireBooks } from "@/lib/books-api";
 import { importStatement } from "@/lib/accounting/statements";
 import { readStatementUpload } from "@/lib/statement-upload";
 
@@ -18,18 +18,14 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    const upload = await readStatementUpload(req);
-    const { batch } = await prisma.$transaction(
-      (tx) => importStatement(tx, id, upload, guard.ctx.actor),
-      // A 20,000-line file is written in one go; give it room.
-      { maxWait: 10_000, timeout: 60_000 }
-    );
-    return NextResponse.json(
-      { id: batch.id, lineCount: batch.lineCount, duplicateCount: batch.duplicateCount },
-      { status: 201 }
-    );
-  } catch (error) {
-    return booksError(error);
-  }
+  const upload = await readStatementUpload(req);
+  const { batch } = await prisma.$transaction(
+    (tx) => importStatement(tx, id, upload, guard.ctx.actor),
+    // A 20,000-line file is written in one go; give it room.
+    { maxWait: 10_000, timeout: 60_000 }
+  );
+  return NextResponse.json(
+    { id: batch.id, lineCount: batch.lineCount, duplicateCount: batch.duplicateCount },
+    { status: 201 }
+  );
 });

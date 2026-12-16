@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, requireBooks } from "@/lib/books-api";
+import { requireBooks } from "@/lib/books-api";
 import { approveInvoice } from "@/lib/accounting/invoices";
 import { serializeInvoice } from "@/lib/accounting/serialize";
 
@@ -17,10 +17,6 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    const invoice = await prisma.$transaction(async (tx) => approveInvoice(tx, id, guard.ctx.actor));
-    return NextResponse.json(serializeInvoice(invoice));
-  } catch (error) {
-    return booksError(error);
-  }
+  const invoice = await prisma.$transaction(async (tx) => approveInvoice(tx, id, guard.ctx.actor));
+  return NextResponse.json(serializeInvoice(invoice));
 });

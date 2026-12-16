@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { calendarDateKey, toLedgerDate } from "@/lib/accounting/dates";
 import { markInvoiceSent } from "@/lib/accounting/invoices";
 import { serializeInvoice } from "@/lib/accounting/serialize";
@@ -25,12 +25,8 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
     validation.data.sentAt ?? calendarDateKey(new Date(), BUSINESS_TIME_ZONE)
   );
 
-  try {
-    const invoice = await prisma.$transaction(async (tx) =>
-      markInvoiceSent(tx, id, sentAt, guard.ctx.actor)
-    );
-    return NextResponse.json(serializeInvoice(invoice));
-  } catch (error) {
-    return booksError(error);
-  }
+  const invoice = await prisma.$transaction(async (tx) =>
+    markInvoiceSent(tx, id, sentAt, guard.ctx.actor)
+  );
+  return NextResponse.json(serializeInvoice(invoice));
 });

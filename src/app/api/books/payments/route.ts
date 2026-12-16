@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { parseAmount } from "@/lib/accounting/input";
 import { paymentDetail, recordReceipt } from "@/lib/accounting/payments";
@@ -56,40 +56,36 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     amount: a.amount === undefined || a.amount === "" ? undefined : parseAmount(a.amount),
   }));
 
-  try {
-    const payment = await prisma.$transaction(async (tx) => {
-      if (data.statementLineId) {
-        // The statement line fixes the date, amount and bank account.
-        const { paymentId } = await reconcileWithReceipt(
-          tx,
-          {
-            statementLineId: data.statementLineId,
-            contactId: data.contactId,
-            allocations,
-            reference: data.reference,
-            notes: data.notes,
-            method: "MANUAL",
-          },
-          guard.ctx.actor
-        );
-        return tx.customerPayment.findUniqueOrThrow({ where: { id: paymentId }, include: paymentDetail });
-      }
-      return recordReceipt(
+  const payment = await prisma.$transaction(async (tx) => {
+    if (data.statementLineId) {
+      // The statement line fixes the date, amount and bank account.
+      const { paymentId } = await reconcileWithReceipt(
         tx,
         {
+          statementLineId: data.statementLineId,
           contactId: data.contactId,
-          date: toLedgerDate(data.date),
-          amount: parseAmount(data.amount),
-          bankAccountId: data.bankAccountId,
+          allocations,
           reference: data.reference,
           notes: data.notes,
-          allocations,
+          method: "MANUAL",
         },
         guard.ctx.actor
       );
-    });
-    return NextResponse.json(serializePayment(payment), { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+      return tx.customerPayment.findUniqueOrThrow({ where: { id: paymentId }, include: paymentDetail });
+    }
+    return recordReceipt(
+      tx,
+      {
+        contactId: data.contactId,
+        date: toLedgerDate(data.date),
+        amount: parseAmount(data.amount),
+        bankAccountId: data.bankAccountId,
+        reference: data.reference,
+        notes: data.notes,
+        allocations,
+      },
+      guard.ctx.actor
+    );
+  });
+  return NextResponse.json(serializePayment(payment), { status: 201 });
 });

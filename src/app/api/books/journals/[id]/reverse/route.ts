@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { reverseJournal } from "@/lib/accounting/posting";
 import { enforceSeparation } from "@/lib/accounting/separation";
@@ -24,38 +24,34 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   const validation = journalReverseSchema.safeParse(await req.json().catch(() => ({})));
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
-  try {
-    const reversal = await prisma.$transaction(async (tx) => {
-      // Enforced here, not inside reverseJournal: voiding an invoice, credit note or payment reverses
-      // its journal through the same function, and whoever approved one must still be able to void it.
-      const original = await tx.journalEntry.findUnique({ where: { id }, select: { createdById: true, postedById: true } });
-      if (original) {
-        const { selfApproved } = await enforceSeparation(
-          tx, { thing: "journal", verb: "reverse" }, (guard.ctx.session.user as { id?: string }).id ?? null,
-          [original.createdById, original.postedById]
-        );
-        if (selfApproved) {
-          await recordAudit(tx, {
-            actor: guard.ctx.actor, action: "journal.reverse_self", entityType: "JournalEntry", entityId: id,
-            after: { selfApproved: true }, ipAddress: guard.ctx.ipAddress,
-          });
-        }
-      }
-      return reverseJournal(
-        tx,
-        id,
-        { date: toLedgerDate(validation.data.date), memo: validation.data.memo ?? null },
-        guard.ctx.actor
+  const reversal = await prisma.$transaction(async (tx) => {
+    // Enforced here, not inside reverseJournal: voiding an invoice, credit note or payment reverses
+    // its journal through the same function, and whoever approved one must still be able to void it.
+    const original = await tx.journalEntry.findUnique({ where: { id }, select: { createdById: true, postedById: true } });
+    if (original) {
+      const { selfApproved } = await enforceSeparation(
+        tx, { thing: "journal", verb: "reverse" }, (guard.ctx.session.user as { id?: string }).id ?? null,
+        [original.createdById, original.postedById]
       );
-    });
-    const full = await prisma.journalEntry.findUniqueOrThrow({
-      where: { id: reversal.id },
-      include: {
-        lines: { orderBy: { lineNumber: "asc" }, include: { account: { select: { code: true, name: true } } } },
-      },
-    });
-    return NextResponse.json(serializeEntry(full), { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+      if (selfApproved) {
+        await recordAudit(tx, {
+          actor: guard.ctx.actor, action: "journal.reverse_self", entityType: "JournalEntry", entityId: id,
+          after: { selfApproved: true }, ipAddress: guard.ctx.ipAddress,
+        });
+      }
+    }
+    return reverseJournal(
+      tx,
+      id,
+      { date: toLedgerDate(validation.data.date), memo: validation.data.memo ?? null },
+      guard.ctx.actor
+    );
+  });
+  const full = await prisma.journalEntry.findUniqueOrThrow({
+    where: { id: reversal.id },
+    include: {
+      lines: { orderBy: { lineNumber: "asc" }, include: { account: { select: { code: true, name: true } } } },
+    },
+  });
+  return NextResponse.json(serializeEntry(full), { status: 201 });
 });

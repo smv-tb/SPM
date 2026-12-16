@@ -69,6 +69,6 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
         new AccountingError("CODE_TAKEN", `Account code ${data.code} is already in use`, 409)
       );
     }
-    return booksError(error);
+    throw error;
   }
 });
