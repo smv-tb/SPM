@@ -38,6 +38,7 @@ export const journalDocumentInclude = {
   customerPayment: { select: { id: true } },
   bill: { select: { id: true } },
   supplierPayment: { select: { id: true } },
+  shareEvent: { select: { id: true } },
 } satisfies Prisma.JournalEntryInclude;
 
 export function journalDocument(entry: {
@@ -46,12 +47,14 @@ export function journalDocument(entry: {
   customerPayment?: unknown;
   bill?: unknown;
   supplierPayment?: unknown;
+  shareEvent?: unknown;
 }): JournalDocument | null {
   if (entry.bill) return "bill";
   if (entry.invoice) return "invoice";
   if (entry.creditNote) return "credit note";
   if (entry.customerPayment) return "customer payment";
   if (entry.supplierPayment) return "supplier payment";
+  if (entry.shareEvent) return "share allotment";
   return null;
 }
 

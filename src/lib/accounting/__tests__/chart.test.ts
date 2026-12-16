@@ -36,15 +36,19 @@ describe("DEFAULT_CHART", () => {
     expect(DEFAULT_CHART.filter((a) => a.isSystem)).toHaveLength(Object.keys(SYSTEM_ACCOUNT_CODES).length);
   });
 
-  it("matches what the general-ledger migration seeds", () => {
+  it("matches what the migrations seed", () => {
+    // The chart was seeded by the general-ledger migration; accounts added since
+    // (for example 3010 Share premium) are inserted by the migration that needs them.
     const migrationsDir = path.resolve(__dirname, "../../../../prisma/migrations");
-    const dir = readdirSync(migrationsDir).find((d) => d.endsWith("_add_general_ledger"));
-    expect(dir, "general ledger migration").toBeDefined();
-    const sql = readFileSync(path.join(migrationsDir, dir!, "migration.sql"), "utf8");
+    const dirs = readdirSync(migrationsDir).filter((d) => !d.endsWith(".toml"));
+    expect(dirs.some((d) => d.endsWith("_add_general_ledger")), "general ledger migration").toBe(true);
+    const sql = dirs.map((d) => readFileSync(path.join(migrationsDir, d, "migration.sql"), "utf8")).join("\n");
 
     for (const a of DEFAULT_CHART) {
-      const row = `('${a.code}', '${a.name.replace(/'/g, "''")}', '${a.type}', ${a.isSystem})`;
-      expect(sql, `seed row for ${a.code}`).toContain(row);
+      const name = a.name.replace(/'/g, "''");
+      const seeded = `('${a.code}', '${name}', '${a.type}', ${a.isSystem})`;
+      const inserted = `'${a.code}', '${name}', '${a.type}', ${a.isSystem},`;
+      expect(sql.includes(seeded) || sql.includes(inserted), `seed row for ${a.code}`).toBe(true);
     }
   });
 });

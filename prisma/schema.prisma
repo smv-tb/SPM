@@ -297,6 +297,7 @@ model JournalEntry {
   supplierPayment SupplierPayment?
   attachments     JournalAttachment[]
   receiptWaiver   ReceiptWaiver?
+  shareEvent      ShareEvent?
 
   @@unique([sourceType, sourceId])
   @@index([date])
@@ -1263,6 +1264,7 @@ model User {
   billsApproved          Bill[]                  @relation("BillApprover")
   billAttachments        BillAttachment[]        @relation("BillAttachmentUploader")
   journalAttachments     JournalAttachment[]     @relation("JournalAttachmentUploader")
+  shareEvents            ShareEvent[]            @relation("ShareEventCreator")
   receiptWaivers         ReceiptWaiver[]         @relation("ReceiptWaiverCreator")
   supplierPayments       SupplierPayment[]       @relation("SupplierPaymentCreator")
   billPaymentAllocations BillPaymentAllocation[]
@@ -1726,4 +1728,101 @@ model ApiToken {
   revokedAt   DateTime?
 
   @@map("api_tokens")
+}
+
+// ─── Share register (Companies House plan, C1) ──────────────────────────────
+// The register of members and the statement of capital are DERIVED from
+// `ShareEvent`s (see src/lib/companies-house/share-register.ts); no holding is
+// stored. Events are insert-only: a correction is a new event.
+
+enum ShareMemberKind {
+  INDIVIDUAL
+  CORPORATE
+}
+
+enum ShareEventKind {
+  ALLOTMENT
+  TRANSFER
+  CANCELLATION
+}
+
+enum ShareConsideration {
+  CASH
+  NON_CASH
+}
+
+model ShareClass {
+  id           String    @id @default(uuid())
+  name         String
+  currency     String    @default("GBP")
+  /// Per share, exact to 6 places (£0.0001 is common). Fixed once the class has events.
+  nominalValue Decimal   @db.Decimal(18, 6)
+  /// Prescribed particulars of rights (voting, dividend, capital), as both forms require.
+  rights       String
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  events ShareEvent[]
+
+  @@map("share_classes")
+}
+
+/// A shareholder. Not a `Contact`: members are not customers or suppliers and have
+/// their own retention rules (the public register cannot be anonymised away).
+model ShareMember {
+  id         String          @id @default(uuid())
+  kind       ShareMemberKind
+  name       String
+  /// Service address as it appears on the public register, never a home address.
+  address    String
+  archivedAt DateTime?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  held        ShareEvent[] @relation("ShareEventHolder")
+  transferred ShareEvent[] @relation("ShareEventFrom")
+  received    ShareEvent[] @relation("ShareEventTo")
+
+  @@map("share_members")
+}
+
+/// One allotment, transfer or cancellation. `seq` orders events recorded on the same
+/// day. Shape per kind is enforced by CHECKs and triggers (migration `_add_share_register`).
+model ShareEvent {
+  id                String              @id @default(uuid())
+  seq               BigInt              @unique @default(autoincrement())
+  kind              ShareEventKind
+  date              DateTime            @db.Date
+  classId           String
+  /// ALLOTMENT: who is allotted. CANCELLATION: whose shares are cancelled.
+  memberId          String?
+  fromMemberId      String?
+  toMemberId        String?
+  shares            Int
+  /// ALLOTMENT only: issue price per share (nominal + premium).
+  pricePerShare     Decimal?            @db.Decimal(18, 6)
+  /// ALLOTMENT and CANCELLATION: unpaid per share.
+  unpaidPerShare    Decimal?            @db.Decimal(18, 6)
+  consideration     ShareConsideration?
+  considerationNote String?
+  /// Resolution or articles reference authorising it.
+  authority         String?
+  /// The ledger journal an allotment posted, if any (unique: posted once).
+  journalId         String?             @unique
+  createdById       String?
+  createdAt         DateTime            @default(now())
+
+  shareClass ShareClass    @relation(fields: [classId], references: [id], onDelete: Restrict)
+  member     ShareMember?  @relation("ShareEventHolder", fields: [memberId], references: [id], onDelete: Restrict)
+  from       ShareMember?  @relation("ShareEventFrom", fields: [fromMemberId], references: [id], onDelete: Restrict)
+  to         ShareMember?  @relation("ShareEventTo", fields: [toMemberId], references: [id], onDelete: Restrict)
+  journal    JournalEntry? @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  createdBy  User?         @relation("ShareEventCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([classId, date, seq])
+  @@index([memberId])
+  @@index([fromMemberId])
+  @@index([toMemberId])
+  @@map("share_events")
 }
