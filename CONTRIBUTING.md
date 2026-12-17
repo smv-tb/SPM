@@ -13,7 +13,7 @@ yarn verify      # tsc, lint, unit tests
 yarn test:db     # database rules and ledger services on a throwaway PostgreSQL (needs initdb/psql on PATH)
 ```
 
-There is no CI: run these yourself before merging. `yarn hooks:install` makes `git push` run `yarn verify` first (skip once with `--no-verify`). Run `yarn test:db` whenever you touch a migration or anything under `src/lib/accounting/`. `yarn test:coverage` reports coverage for `src/lib` and `src/hermes`, and fails below the floor in `vitest.config.ts`; raise the floor as it improves.
+CI runs on pull requests only (`.github/workflows/ci.yml`): `check` (tsc, lint, unit tests, dependency audit) and `secrets` (gitleaks). Draft pull requests are skipped. CI does not run `test:db` or the browser tests, so run those yourself before merging. `yarn hooks:install` makes `git push` run `yarn verify` first (skip once with `--no-verify`). Run `yarn test:db` whenever you touch a migration or anything under `src/lib/accounting/`. `yarn test:coverage` reports coverage for `src/lib` and `src/hermes`, and fails below the floor in `vitest.config.ts`; raise the floor as it improves.
 
 Set `E2E_STRICT=1` when running `yarn test:e2e` to make missing credentials fail instead of skipping.
 

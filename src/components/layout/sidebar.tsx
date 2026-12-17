@@ -28,6 +28,7 @@ import {
   Scale,
   TrendingUp,
   Users,
+  PieChart,
   FlaskConical,
   BarChart3,
   Settings,
@@ -105,6 +106,16 @@ const navGroups: NavGroup[] = [
       { href: "/books/profit-and-loss", label: "Profit and loss", icon: TrendingUp },
       { href: "/books/balance-sheet", label: "Balance sheet",  icon: BarChart3 },
       { href: "/books/vat-return",    label: "VAT return",     icon: Percent },
+    ],
+  },
+  {
+    // Statutory records: company-wide, PM+ (members' names and addresses are public-register data).
+    label: "Company",
+    hint: "Statutory records, not per project",
+    permission: "company:view",
+    ledger: true,
+    items: [
+      { href: "/company/shares", label: "Share register", icon: PieChart },
     ],
   },
 ];
