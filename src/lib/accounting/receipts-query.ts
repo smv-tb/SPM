@@ -37,6 +37,8 @@ export function missingReceiptWhere(range: { from?: Date | null; to?: Date | nul
     creditNote: { is: null },
     customerPayment: { is: null },
     supplierPayment: { is: null },
+    // A share allotment is not spending: the register is its record.
+    shareEvent: { is: null },
     OR: [{ bill: { is: null } }, { bill: { attachments: { none: {} } } }],
     lines: { some: receiptLineWhere },
     ...(range.from || range.to

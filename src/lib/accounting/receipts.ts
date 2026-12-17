@@ -21,7 +21,7 @@ export const RECEIPT_REMOVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE"] as const;
 
 /** The document that posted a journal, if any; its paperwork lives there. */
-export type JournalDocument = "invoice" | "credit note" | "customer payment" | "bill" | "supplier payment";
+export type JournalDocument = "invoice" | "credit note" | "customer payment" | "bill" | "supplier payment" | "share allotment";
 
 /**
  * Whether a journal line is spending that needs proof: a debit to an expense,
