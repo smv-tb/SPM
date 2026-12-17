@@ -51,6 +51,20 @@ type EventKind = "ALLOTMENT" | "TRANSFER" | "CANCELLATION";
 const KIND_LABEL: Record<string, string> = { ALLOTMENT: "Allotment", TRANSFER: "Transfer", CANCELLATION: "Cancellation" };
 const number = new Intl.NumberFormat("en-GB");
 
+/** Names a field in a server message, which on its own says only "Too small". */
+const FIELD_LABEL: Record<string, string> = {
+  name: "Name", nominalValue: "Nominal value", rights: "Rights", address: "Service address",
+  date: "Date", shares: "Number of shares", pricePerShare: "Price per share", unpaidPerShare: "Unpaid per share",
+  authority: "Authority", considerationNote: "Consideration note",
+};
+
+/** "Rights is required." / "Name and Rights are required." — checked before sending, so the person is told what to fill in. */
+function requiredMessage(missing: string[]): string {
+  if (missing.length === 0) return "";
+  const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
+  return `${list} ${missing.length === 1 ? "is" : "are"} required.`;
+}
+
 interface EventForm {
   kind: EventKind; date: string; classId: string; memberId: string; fromMemberId: string; toMemberId: string;
   shares: string; pricePerShare: string; unpaidPerShare: string; consideration: "CASH" | "NON_CASH";
@@ -78,7 +92,11 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
     setBusy(false);
     if (!res.ok) {
       const payload = await res.json().catch(() => ({}));
-      const detail = payload.details?.fieldErrors ? Object.values(payload.details.fieldErrors).flat().join(" ") : "";
+      const detail = payload.details?.fieldErrors
+        ? Object.entries(payload.details.fieldErrors as Record<string, string[]>)
+            .map(([field, messages]) => `${FIELD_LABEL[field] ?? field}: ${messages.join(", ")}.`)
+            .join(" ")
+        : "";
       setError(payload.error && payload.error !== "Invalid request data" ? payload.error : detail || payload.error || `Request failed (${res.status})`);
       return false;
     }
@@ -102,6 +120,12 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
 
   async function saveClass() {
     if (!classForm) return;
+    const missing = requiredMessage([
+      ...(!classForm.name?.trim() ? ["Name"] : []),
+      ...(classForm.isNew && !classForm.nominalValue?.trim() ? ["Nominal value"] : []),
+      ...(!classForm.rights?.trim() ? ["Rights"] : []),
+    ]);
+    if (missing) { setError(missing); return; }
     const body = classForm.isNew
       ? { name: classForm.name, nominalValue: classForm.nominalValue, rights: classForm.rights }
       : { name: classForm.name, rights: classForm.rights, ...(classForm.nominalValue !== undefined ? { nominalValue: classForm.nominalValue } : {}) };
@@ -111,6 +135,11 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
 
   async function saveMember() {
     if (!memberForm) return;
+    const missing = requiredMessage([
+      ...(!memberForm.name?.trim() ? ["Name"] : []),
+      ...(!memberForm.address?.trim() ? ["Service address"] : []),
+    ]);
+    if (missing) { setError(missing); return; }
     const body = memberForm.isNew
       ? { kind: memberForm.kind ?? "INDIVIDUAL", name: memberForm.name, address: memberForm.address }
       : { name: memberForm.name, address: memberForm.address };
@@ -406,12 +435,12 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
             <DialogHeader><DialogTitle>{classForm.isNew ? "Add share class" : classForm.name}</DialogTitle></DialogHeader>
             <div className="space-y-3">
               <div><FormLabel htmlFor="class-name">Name</FormLabel>
-                <Input id="class-name" maxLength={100} placeholder="Ordinary" value={classForm.name ?? ""} onChange={(e) => setClassForm({ ...classForm, name: e.target.value })} /></div>
+                <Input id="class-name" maxLength={100} placeholder="e.g. Ordinary" value={classForm.name ?? ""} onChange={(e) => setClassForm({ ...classForm, name: e.target.value })} /></div>
               <div><FormLabel htmlFor="class-nominal">Nominal value per share (£)</FormLabel>
-                <Input id="class-nominal" inputMode="decimal" placeholder="0.0001" value={classForm.nominalValue ?? ""} onChange={(e) => setClassForm({ ...classForm, nominalValue: e.target.value })} />
+                <Input id="class-nominal" inputMode="decimal" placeholder="e.g. 0.0001" value={classForm.nominalValue ?? ""} onChange={(e) => setClassForm({ ...classForm, nominalValue: e.target.value })} />
                 {!classForm.isNew && <p className="mt-1 text-xs text-muted-foreground">Cannot be changed once shares have been allotted in this class.</p>}</div>
               <div><FormLabel htmlFor="class-rights">Rights</FormLabel>
-                <Textarea id="class-rights" rows={4} placeholder="Voting, dividend and capital rights, as in the articles" value={classForm.rights ?? ""} onChange={(e) => setClassForm({ ...classForm, rights: e.target.value })} /></div>
+                <Textarea id="class-rights" rows={4} placeholder="e.g. Voting, dividend and capital rights, as in the articles" value={classForm.rights ?? ""} onChange={(e) => setClassForm({ ...classForm, rights: e.target.value })} /></div>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </div>
             <DialogFooter>
@@ -502,7 +531,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                 )}
                 {eventForm.kind !== "TRANSFER" && (
                   <div className="sm:col-span-2"><FormLabel htmlFor="ev-authority">Authority</FormLabel>
-                    <Input id="ev-authority" maxLength={500} placeholder="Board minute or resolution reference" value={eventForm.authority} onChange={(e) => setEventForm({ ...eventForm, authority: e.target.value })} /></div>
+                    <Input id="ev-authority" maxLength={500} placeholder="e.g. Board minute or resolution reference" value={eventForm.authority} onChange={(e) => setEventForm({ ...eventForm, authority: e.target.value })} /></div>
                 )}
               </div>
 
