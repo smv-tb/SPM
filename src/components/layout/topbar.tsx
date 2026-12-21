@@ -4,6 +4,7 @@ import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { AccountMenu } from "@/components/layout/account-menu";
 import { useFrameUser } from "@/components/layout/user-context";
+import { SectionTabs } from "@/components/layout/section-tabs";
 
 interface Crumb {
   label: string;
@@ -21,7 +22,8 @@ export function Topbar({ title, subtitle, actions, breadcrumbs }: TopbarProps) {
   const user = useFrameUser();
   const trail: Crumb[] = [...(user?.orgName ? [{ label: user.orgName }] : []), ...(breadcrumbs ?? [])];
   return (
-    <header className="flex items-center justify-between min-h-16 pl-16 pr-4 lg:px-8 py-2 border-b border-border bg-card shrink-0 sticky top-0 z-30">
+    <header className="pl-16 pr-4 lg:px-8 border-b border-border bg-card shrink-0 sticky top-0 z-30">
+      <div className="flex items-center justify-between min-h-16 py-2">
       <div className="min-w-0">
         {trail.length > 0 && (
           <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground mb-0.5">
@@ -47,6 +49,8 @@ export function Topbar({ title, subtitle, actions, breadcrumbs }: TopbarProps) {
         {actions}
         <AccountMenu />
       </div>
+      </div>
+      <SectionTabs role={user?.role ?? null} />
     </header>
   );
 }

@@ -31,6 +31,11 @@
   --color-sidebar: hsl(var(--sidebar));
   --color-sidebar-foreground: hsl(var(--sidebar-foreground));
   --color-sidebar-active: hsl(var(--sidebar-active));
+  --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-sidebar-divider: hsl(var(--sidebar-divider));
+  --color-sidebar-ledger: hsl(var(--sidebar-ledger));
+  --color-sidebar-ledger-accent: hsl(var(--sidebar-ledger-accent));
+  --color-sidebar-ledger-active: hsl(var(--sidebar-ledger-active));
   --color-ledger: hsl(var(--ledger));
   --color-ledger-foreground: hsl(var(--ledger-foreground));
   --color-ledger-tint: hsl(var(--ledger-tint));
@@ -87,6 +92,12 @@
     --sidebar: 154 28% 10%;            /* #12201A */
     --sidebar-foreground: 144 12% 75%; /* #B9C8BF */
     --sidebar-active: 50 68% 73%;      /* #E9D98B */
+    /* The sidebar is dark in every theme, so these are set once. */
+    --sidebar-border: 150 7% 45%;      /* #6B7C73 control borders, 3.4:1 on the sidebar */
+    --sidebar-divider: 149 16% 21%;    /* #2C3D34 */
+    --sidebar-ledger: 260 8% 16%;      /* #26242B company-wide groups; sidebar text 8.9:1 on it */
+    --sidebar-ledger-accent: 305 22% 45%; /* #8E5A8A */
+    --sidebar-ledger-active: 302 23% 21%; /* #402941 */
 
     --gantt-head: 60 7% 95%;
     --gantt-line: 60 8% 88%;
