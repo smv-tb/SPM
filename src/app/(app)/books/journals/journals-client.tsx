@@ -72,7 +72,7 @@ export function JournalsClient({ initialEntries, accounts, canPost, filters, pag
         title="Journals"
         subtitle="Every entry in the general ledger"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Journals", href: "/books/journals" },
         ]}
         actions={

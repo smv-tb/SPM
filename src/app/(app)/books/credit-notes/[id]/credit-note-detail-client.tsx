@@ -96,7 +96,7 @@ export function CreditNoteDetailClient({
           title="Edit draft credit note"
           subtitle={note.billToName}
           breadcrumbs={[
-            { label: "Books", href: "/books" },
+            { label: "Accounting", href: "/books" },
             { label: "Credit notes", href: "/books/credit-notes" },
             { label: "Draft", href: `/books/credit-notes/${note.id}` },
           ]}
@@ -138,7 +138,7 @@ export function CreditNoteDetailClient({
         title={note.number ?? "Draft credit note"}
         subtitle={note.billToName}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Credit notes", href: "/books/credit-notes" },
           { label: note.number ?? "Draft", href: `/books/credit-notes/${note.id}` },
         ]}

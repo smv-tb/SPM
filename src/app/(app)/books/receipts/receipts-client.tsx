@@ -110,7 +110,7 @@ export function ReceiptsClient({ rows, filters, canEdit }: Props) {
         title="Missing receipts"
         subtitle="Posted spending with no proof of expense attached"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Missing receipts", href: "/books/receipts" },
         ]}
         actions={

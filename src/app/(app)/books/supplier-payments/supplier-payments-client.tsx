@@ -47,7 +47,7 @@ export function SupplierPaymentsClient({ payments, total, page, pageSize, suppli
         title="Bill payments"
         subtitle="Money paid to suppliers"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bill payments", href: "/books/supplier-payments" },
         ]}
         actions={

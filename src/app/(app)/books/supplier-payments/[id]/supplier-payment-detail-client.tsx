@@ -57,7 +57,7 @@ export function SupplierPaymentDetailClient({ payment, openBills, canEdit, canAp
         title={`Payment ${formatPence(payment.amount)}`}
         subtitle={`${payment.contactName} — ${formatDate(payment.date)}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bill payments", href: "/books/supplier-payments" },
           { label: formatDate(payment.date), href: `/books/supplier-payments/${payment.id}` },
         ]}

@@ -28,7 +28,7 @@ export function NewInvoiceClient({ customers, products, canApprove, showVatCodes
         title="New invoice"
         subtitle="Saved as a draft until it is approved"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Invoices", href: "/books/invoices" },
           { label: "New", href: "/books/invoices/new" },
         ]}
