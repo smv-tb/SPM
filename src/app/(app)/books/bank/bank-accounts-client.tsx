@@ -86,7 +86,7 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
         title="Bank accounts and cards"
         subtitle="Statements as the bank and the card provider have them, beside the books"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
         ]}
         actions={

@@ -136,7 +136,7 @@ export function ProductsClient({
         title="Products and services"
         subtitle="What goes on an invoice line"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Products", href: "/books/products" },
         ]}
         actions={

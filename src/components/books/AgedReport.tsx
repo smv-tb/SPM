@@ -84,7 +84,7 @@ export function AgedReport({ side, report }: Props) {
         title={text.title}
         subtitle={`${text.subtitle} ${formatDate(report.asAt)}, by how late it is`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: text.title, href: `/books/${text.path}` },
         ]}
         actions={

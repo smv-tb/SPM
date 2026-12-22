@@ -5,6 +5,8 @@ import { createContext, useContext } from "react";
 export interface FrameUser {
   name: string;
   roleLabel: string;
+  /** The account role, for hiding what it cannot open (the server check is the one that counts). */
+  role: string | null;
   /** Organisation name for the breadcrumb root. */
   orgName: string;
 }

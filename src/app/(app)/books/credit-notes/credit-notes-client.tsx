@@ -70,7 +70,7 @@ export function CreditNotesClient({ creditNotes, total, page, pageSize, status, 
         title="Credit notes"
         subtitle="Corrections to invoices, and credit owed to customers"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Credit notes", href: "/books/credit-notes" },
         ]}
         actions={

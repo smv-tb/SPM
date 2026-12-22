@@ -105,7 +105,7 @@ export function StatementImportClient({ account }: { account: SerializedBankAcco
         title="Import a statement"
         subtitle={`${account.name} · ${account.details}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
           { label: account.name, href: `/books/bank/${account.id}` },
           { label: "Import", href: `/books/bank/${account.id}/import` },

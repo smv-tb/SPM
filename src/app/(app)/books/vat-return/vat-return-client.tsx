@@ -99,7 +99,7 @@ export function VatReturnClient({ from: initialFrom, to: initialTo, today, resul
         title="VAT return"
         subtitle={view ? `${period(view.periodStart, view.periodEnd)}${filed ? " · filed" : ""}` : undefined}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "VAT return", href: "/books/vat-return" },
         ]}
         actions={

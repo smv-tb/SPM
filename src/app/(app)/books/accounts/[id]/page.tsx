@@ -81,7 +81,7 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
         title={`${account.code} ${account.name}`}
         subtitle={`${ACCOUNT_TYPE_LABEL[account.type]} account`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Accounts", href: "/books/accounts" },
           { label: account.code },
         ]}

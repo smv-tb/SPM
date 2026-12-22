@@ -80,7 +80,7 @@ export function InvoiceDetailClient({
         title="Edit draft"
         subtitle={invoice.billToName}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Invoices", href: "/books/invoices" },
           { label: "Draft", href: `/books/invoices/${invoice.id}` },
         ]}
@@ -115,7 +115,7 @@ export function InvoiceDetailClient({
         title={invoice.number ?? "Draft invoice"}
         subtitle={invoice.billToName}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Invoices", href: "/books/invoices" },
           { label: invoice.number ?? "Draft", href: `/books/invoices/${invoice.id}` },
         ]}

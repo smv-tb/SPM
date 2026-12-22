@@ -95,7 +95,7 @@ export function YearEndClient({ years, selected, result, canAcknowledge }: Props
         title="Year end"
         subtitle={view ? `${yearLabel(view)}${view.status === "CLOSED" ? " · closed" : ""}` : undefined}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Year end", href: "/books/year-end" },
         ]}
       />

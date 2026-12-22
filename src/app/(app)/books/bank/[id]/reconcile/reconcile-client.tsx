@@ -155,7 +155,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
         title="Reconcile"
         subtitle={`${account.name} · ${account.details}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
           { label: account.name, href: `/books/bank/${account.id}` },
           { label: "Reconcile", href: `/books/bank/${account.id}/reconcile` },
