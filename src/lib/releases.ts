@@ -14,6 +14,18 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.3.4",
+    date: "2026-12-22",
+    highlights: [
+      "New menu: the sidebar now shows one area at a time (Projects, Accounting or Company), and related pages sit together as tabs, such as Invoices, Credit notes and Payments received under Sales. Press Ctrl+K (⌘K on a Mac) or use \"Jump to\" to go straight to any page by name.",
+      "Share register: Company → Share register keeps the company's share classes, shareholders, allotments, transfers and cancellations, and shows who holds what, with the statement of capital, as at any date. Shares allotted for cash can be posted to the books as they are recorded. Project managers and administrators only.",
+      "Year end: Accounting → Reports → Year end runs 13 checks on a financial year and shows what to put right, such as unreconciled bank accounts, drafts and unfiled VAT returns. An administrator can acknowledge a warning with a note. Closing a year in the app comes in a later release.",
+      "The ledger for a single account can now be downloaded as a CSV or a PDF, for the dates you choose.",
+      "Easier to use on phones: buttons and page titles no longer run off the edge or disappear, the New Task form can be used, and the settings menu is no longer hidden behind the menu button.",
+      "Behind the scenes: fewer third-party packages and simpler accounting code, with no change to how it works.",
+    ],
+  },
+  {
     version: "0.3.3",
     date: "2026-12-15",
     highlights: [
