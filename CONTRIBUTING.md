@@ -36,5 +36,6 @@ Bugs: open an issue with steps to reproduce. Security problems: follow [`SECURIT
 2. `yarn release x.y.z` bumps `package.json`, commits and tags `vx.y.z`.
 3. `git push && git push --tags`. Nothing is published automatically; optionally create a GitHub release from the tag with `gh release create vx.y.z --generate-notes`.
 4. Deploy with `./deploy.sh`, which builds the image from source on the server.
+   Run `./deploy.sh --dry-run` first to see which files it would copy and delete.
 
 Signed-in users see a "What's new" notice once after the upgrade, and a "Refresh to update" prompt on pages left open across it.
