@@ -19,11 +19,12 @@ export function SettingsNav({ groups }: { groups: SettingsNavGroup[] }) {
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   return (
+    // Below lg the round menu button floats over the top left corner: start clear of it (beside it on phones, under it on tablets).
     <nav
       aria-label="Settings sections"
-      className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-border bg-card md:min-h-screen px-4 md:px-3 py-3 md:py-6 overflow-x-auto"
+      className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-border bg-card md:min-h-screen pl-16 pr-4 md:px-3 py-3 md:pt-16 md:pb-6 lg:pt-6"
     >
-      <div className="flex md:flex-col gap-4 md:gap-5">
+      <div className="flex md:flex-col gap-4 md:gap-5 overflow-x-auto -m-1 p-1">
         {groups.map((group) => (
           <div key={group.label} className="shrink-0">
             <p className="px-3 mb-1 text-xs font-bold uppercase tracking-[0.15em] text-muted-foreground truncate max-w-[13rem]">
