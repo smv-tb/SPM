@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { sumPence, toPence } from "@/lib/money";
 import { buildAccountLedger, type AccountLedgerPage } from "./account-ledger";
+import { AccountingError } from "./errors";
 
 type Reader = Pick<Prisma.TransactionClient, "journalLine">;
 
@@ -92,4 +93,35 @@ export async function loadAccountLedger(
       credit: toPence(line.credit),
     })),
   });
+}
+
+/** More lines than this in one download is a sign the window is wrong, not a report anyone reads. */
+export const LEDGER_EXPORT_MAX_LINES = 100_000;
+
+/**
+ * Every posted line in the window, for a download. Counts first so an
+ * oversized window is refused instead of loading it.
+ */
+export async function loadFullAccountLedger(
+  db: Reader,
+  args: { accountId: string; from: Date | null; to: Date | null }
+): Promise<AccountLedgerPage<AccountLedgerRow>> {
+  const { accountId, from, to } = args;
+  const total = await db.journalLine.count({
+    where: {
+      accountId,
+      entry: {
+        status: "POSTED",
+        ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+      },
+    },
+  });
+  if (total > LEDGER_EXPORT_MAX_LINES) {
+    throw new AccountingError(
+      "EXPORT_TOO_LARGE",
+      `This period has ${total} lines; choose a shorter one (at most ${LEDGER_EXPORT_MAX_LINES})`,
+      400
+    );
+  }
+  return loadAccountLedger(db, { accountId, from, to, offset: 0, limit: Math.max(total, 1) });
 }
