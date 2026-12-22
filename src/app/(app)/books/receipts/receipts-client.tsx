@@ -110,7 +110,7 @@ export function ReceiptsClient({ rows, filters, canEdit }: Props) {
         title="Missing receipts"
         subtitle="Posted spending with no proof of expense attached"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Missing receipts", href: "/books/receipts" },
         ]}
         actions={
@@ -179,7 +179,8 @@ export function ReceiptsClient({ rows, filters, canEdit }: Props) {
             {rows.length === 0 ? (
               <EmptyState icon={CheckCircle2} title="No missing receipts" description="Nothing to chase for this period." />
             ) : (
-              <div className="overflow-x-auto">
+              // relative: contains the sr-only file inputs, which otherwise widen the whole page on phones.
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b border-border">
                     <tr>

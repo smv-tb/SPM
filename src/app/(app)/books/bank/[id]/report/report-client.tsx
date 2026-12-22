@@ -44,7 +44,7 @@ export function ReportClient({ account, report, balance: initialBalance, problem
         title="Bank reconciliation"
         subtitle={`${account.name} as at ${formatDate(report.asAt)}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
           { label: account.name, href: `/books/bank/${account.id}` },
           { label: "Reconciliation report", href: path },

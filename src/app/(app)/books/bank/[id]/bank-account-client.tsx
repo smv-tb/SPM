@@ -82,7 +82,7 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
         title={account.name}
         subtitle={`${account.details} · books to ${account.ledgerAccountCode} ${account.ledgerAccountName}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
           { label: account.name, href: `/books/bank/${account.id}` },
         ]}

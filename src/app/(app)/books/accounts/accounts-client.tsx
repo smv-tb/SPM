@@ -84,7 +84,7 @@ export function AccountsClient({ accounts, canPost, canManage }: Props) {
         title="Chart of accounts"
         subtitle="Where every posting is recorded"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Accounts", href: "/books/accounts" },
         ]}
         actions={

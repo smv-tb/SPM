@@ -1,20 +1,12 @@
 "use client";
 
-import { confirmDialog } from "@/components/ui/confirm-dialog";
-
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select-native";
-import { FormLabel } from "@/components/ui/form-label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { clientFetch } from "@/lib/client-fetch";
-import { formatPence, fromPence } from "@/lib/money";
+import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import { CREDIT_NOTE_STATUS_LABEL, type CreditNoteStatus } from "@/lib/accounting/credit-note";
 import {
@@ -26,7 +18,19 @@ import type { SerializedCreditNote } from "@/lib/accounting/serialize";
 import { CREDIT_NOTE_STATUS_VARIANT } from "../credit-notes-client";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { RefundDialog } from "@/components/books/PaymentDialogs";
-import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
+import { VatTotalRows } from "@/components/books/VatTotalRows";
+import {
+  AllocateDialog,
+  DeleteDraftButton,
+  DetailField,
+  DetailsCard,
+  EditDraftFrame,
+  ErrorText,
+  PostedAs,
+  SalesLinesTable,
+  VoidDialog,
+  useDocumentAction,
+} from "@/components/books/DocumentDetail";
 
 interface OpenInvoice {
   id: string;
@@ -56,79 +60,50 @@ export function CreditNoteDetailClient({
   canApprove,
   showVatCodes,
 }: Props) {
-  const router = useRouter();
+  const action = useDocumentAction();
+  const { busy, error, act, router } = action;
   const [editing, setEditing] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [allocating, setAllocating] = useState(false);
   const [refunding, setRefunding] = useState(false);
-  const [reason, setReason] = useState("");
-  const [target, setTarget] = useState(openInvoices[0]?.id ?? "");
-  const [amount, setAmount] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   const status = note.status as CreditNoteStatus;
   const draft = status === "DRAFT";
   const base = `/api/books/credit-notes/${note.id}`;
-  const targetInvoice = openInvoices.find((i) => i.id === target) ?? null;
-
-  async function act(path: string, body?: unknown) {
-    setBusy(true);
-    setError("");
-    const res = await clientFetch(path, {
-      method: "POST",
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      const payload = await res.json().catch(() => ({}));
-      setError(payload.error ?? `Request failed (${res.status})`);
-      return false;
-    }
-    router.refresh();
-    return true;
-  }
 
   if (editing) {
     return (
-      <>
-        <Topbar
-          title="Edit draft credit note"
-          subtitle={note.billToName}
-          breadcrumbs={[
-            { label: "Books", href: "/books" },
-            { label: "Credit notes", href: "/books/credit-notes" },
-            { label: "Draft", href: `/books/credit-notes/${note.id}` },
-          ]}
+      <EditDraftFrame
+        title="Edit draft credit note"
+        subtitle={note.billToName}
+        breadcrumbs={[
+          { label: "Accounting", href: "/books" },
+          { label: "Credit notes", href: "/books/credit-notes" },
+          { label: "Draft", href: `/books/credit-notes/${note.id}` },
+        ]}
+      >
+        <InvoiceForm
+          document="creditNote"
+          customers={customers}
+          products={products}
+          canApprove={canApprove}
+          showVatCodes={showVatCodes}
+          invoice={{
+            id: note.id,
+            contactId: note.contactId,
+            invoiceId: note.invoiceId,
+            issueDate: note.issueDate,
+            reference: note.reference,
+            notes: note.notes,
+            lines: note.lines ?? [],
+          }}
+          onSaved={() => {
+            setEditing(false);
+            router.refresh();
+          }}
+          onCancel={() => setEditing(false)}
         />
-        <main className="flex-1 overflow-auto p-6">
-          <Card>
-            <CardContent className="p-5">
-              <InvoiceForm
-                document="creditNote"
-                customers={customers}
-                products={products}
-                canApprove={canApprove}
-                showVatCodes={showVatCodes}
-                invoice={{
-                  id: note.id,
-                  contactId: note.contactId,
-                  invoiceId: note.invoiceId,
-                  issueDate: note.issueDate,
-                  reference: note.reference,
-                  notes: note.notes,
-                  lines: note.lines ?? [],
-                }}
-                onSaved={() => {
-                  setEditing(false);
-                  router.refresh();
-                }}
-                onCancel={() => setEditing(false)}
-              />
-            </CardContent>
-          </Card>
-        </main>
-      </>
+      </EditDraftFrame>
     );
   }
 
@@ -138,7 +113,7 @@ export function CreditNoteDetailClient({
         title={note.number ?? "Draft credit note"}
         subtitle={note.billToName}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Credit notes", href: "/books/credit-notes" },
           { label: note.number ?? "Draft", href: `/books/credit-notes/${note.id}` },
         ]}
@@ -187,99 +162,41 @@ export function CreditNoteDetailClient({
             </span>
           )}
           {note.journalNumber !== null && (
-            <span className="text-sm text-muted-foreground">
-              Posted as{" "}
-              <Link href={`/books/journals/${note.journalEntryId}`} className="text-primary hover:underline">
-                journal #{note.journalNumber}
-              </Link>
-            </span>
+            <PostedAs journalEntryId={note.journalEntryId} journalNumber={note.journalNumber} />
           )}
         </div>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        <ErrorText error={error} />
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Card className="md:col-span-2">
-            <CardHeader>
-              <CardTitle>Lines</CardTitle>
-            </CardHeader>
-            <CardContent className="px-0 pb-0">
-              <table className="w-full text-sm">
-                <thead className="text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr className="border-b border-border">
-                    <th className="px-5 py-2 text-left font-semibold">Item</th>
-                    <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                    <th className="px-3 py-2 text-right font-semibold">Unit price</th>
-                    <th className="px-5 py-2 text-right font-semibold">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {(note.lines ?? []).map((line) => (
-                    <tr key={line.id}>
-                      <td className="px-5 py-3">
-                        <span className="font-medium">
-                          {line.code ? `${line.code} ` : ""}
-                          {line.name}
-                        </span>
-                        {line.description && (
-                          <span className="block text-xs text-muted-foreground">{line.description}</span>
-                        )}
-                        <LineVatNote line={line} />
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{line.quantity}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {formatPence(line.unitPrice)}
-                        <span className="text-muted-foreground"> /{line.unit}</span>
-                      </td>
-                      <td className="px-5 py-3 text-right tabular-nums">{formatPence(line.amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="border-t border-border">
-                  <VatTotalRows lines={note.lines ?? []} subtotal={note.subtotal} labelSpan={3} />
-                  <tr>
-                    <td className="px-5 py-3 font-semibold" colSpan={3}>
-                      Total credit
-                    </td>
-                    <td className="px-5 py-3 text-right font-semibold tabular-nums">
-                      {formatPence(note.total)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </CardContent>
-          </Card>
+          <SalesLinesTable
+            lines={note.lines ?? []}
+            footer={
+              <>
+                <VatTotalRows lines={note.lines ?? []} subtotal={note.subtotal} labelSpan={3} />
+                <tr>
+                  <td className="px-5 py-3 font-semibold" colSpan={3}>
+                    Total credit
+                  </td>
+                  <td className="px-5 py-3 text-right font-semibold tabular-nums">
+                    {formatPence(note.total)}
+                  </td>
+                </tr>
+              </>
+            }
+          />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Details</CardTitle>
-            </CardHeader>
-            <CardContent className="p-5 pt-0 space-y-3 text-sm">
-              <div>
-                <p className="text-xs uppercase tracking-wider text-muted-foreground">Credited to</p>
-                <p className="font-medium">{note.billToName}</p>
-                {note.billToAddress && (
-                  <p className="whitespace-pre-line text-muted-foreground">{note.billToAddress}</p>
-                )}
-              </div>
-              <div>
-                <p className="text-xs uppercase tracking-wider text-muted-foreground">Issued</p>
-                <p>{formatDate(note.issueDate)}</p>
-              </div>
-              {note.reference && (
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Reference</p>
-                  <p>{note.reference}</p>
-                </div>
+          <DetailsCard>
+            <DetailField label="Credited to">
+              <p className="font-medium">{note.billToName}</p>
+              {note.billToAddress && (
+                <p className="whitespace-pre-line text-muted-foreground">{note.billToAddress}</p>
               )}
-              {note.notes && (
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Notes</p>
-                  <p className="whitespace-pre-line">{note.notes}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            </DetailField>
+            <DetailField label="Issued" value={formatDate(note.issueDate)} />
+            {note.reference && <DetailField label="Reference" value={note.reference} />}
+            {note.notes && <DetailField label="Notes" value={note.notes} valueClassName="whitespace-pre-line" />}
+          </DetailsCard>
         </div>
 
         {status !== "DRAFT" && (
@@ -335,20 +252,7 @@ export function CreditNoteDetailClient({
 
         <div className="flex flex-wrap gap-2">
           {draft && canEdit && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={async () => {
-                if (!await confirmDialog("Delete this draft?")) return;
-                setBusy(true);
-                const res = await clientFetch(base, { method: "DELETE" });
-                setBusy(false);
-                if (res.ok) router.push("/books/credit-notes");
-                else setError("Could not delete this draft");
-              }}
-            >
-              Delete draft
-            </Button>
+            <DeleteDraftButton action={action} url={base} listHref="/books/credit-notes" />
           )}
           {canApprove && status !== "VOID" && (
             <Button variant="ghost" disabled={busy} onClick={() => setVoiding(true)}>
@@ -358,43 +262,19 @@ export function CreditNoteDetailClient({
         </div>
       </main>
 
-      <Dialog open={voiding} onOpenChange={setVoiding}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Void {note.number ?? "this draft"}?</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {note.journalNumber !== null
-                ? "The posted journal is reversed, not deleted, and the number stays used. Invoices this credit settled become owed again."
-                : "The draft is marked void and keeps no number."}
-            </p>
-            <div>
-              <FormLabel htmlFor="void-reason">Reason</FormLabel>
-              <Input
-                id="void-reason"
-                maxLength={300}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setVoiding(false)} disabled={busy}>
-              Cancel
-            </Button>
-            <Button
-              disabled={busy || reason.trim().length === 0}
-              onClick={async () => {
-                if (await act(`${base}/void`, { reason })) setVoiding(false);
-              }}
-            >
-              Void credit note
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <VoidDialog
+        action={action}
+        open={voiding}
+        onOpenChange={setVoiding}
+        url={`${base}/void`}
+        title={`Void ${note.number ?? "this draft"}?`}
+        explanation={
+          note.journalNumber !== null
+            ? "The posted journal is reversed, not deleted, and the number stays used. Invoices this credit settled become owed again."
+            : "The draft is marked void and keeps no number."
+        }
+        confirmLabel="Void credit note"
+      />
 
       {note.remaining > 0 && (
         <RefundDialog
@@ -408,62 +288,22 @@ export function CreditNoteDetailClient({
         />
       )}
 
-      <Dialog open={allocating} onOpenChange={setAllocating}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Allocate credit from {note.number}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {formatPence(note.remaining)} of this credit is unallocated. Applying it reduces
-              what the customer owes on the invoice; nothing new is posted.
-            </p>
-            <div>
-              <FormLabel htmlFor="allocate-invoice">Invoice</FormLabel>
-              <Select id="allocate-invoice" value={target} onChange={(e) => setTarget(e.target.value)}>
-                {openInvoices.map((i) => (
-                  <option key={i.id} value={i.id}>
-                    {i.number} — {formatPence(i.amountDue)} due
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <FormLabel htmlFor="allocate-amount">Amount</FormLabel>
-              <Input
-                id="allocate-amount"
-                inputMode="decimal"
-                placeholder={
-                  targetInvoice ? fromPence(Math.min(note.remaining, targetInvoice.amountDue)) : "0.00"
-                }
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
-              <p className="mt-1 text-xs text-muted-foreground">
-                Leave blank to apply as much as the invoice still owes.
-              </p>
-            </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setAllocating(false)} disabled={busy}>
-              Cancel
-            </Button>
-            <Button
-              disabled={busy || !target}
-              onClick={async () => {
-                const body = { invoiceId: target, ...(amount.trim() ? { amount: amount.trim() } : {}) };
-                if (await act(`${base}/allocate`, body)) {
-                  setAllocating(false);
-                  setAmount("");
-                }
-              }}
-            >
-              Allocate
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AllocateDialog
+        action={action}
+        open={allocating}
+        onOpenChange={setAllocating}
+        url={`${base}/allocate`}
+        title={<>Allocate credit from {note.number}</>}
+        intro={
+          <>
+            {formatPence(note.remaining)} of this credit is unallocated. Applying it reduces
+            what the customer owes on the invoice; nothing new is posted.
+          </>
+        }
+        remaining={note.remaining}
+        targets={openInvoices.map((i) => ({ id: i.id, label: i.number, amountDue: i.amountDue }))}
+        document="invoice"
+      />
     </>
   );
 }

@@ -92,7 +92,7 @@ export function JournalDetailClient({ entry, accounts, canPost, receipts, curren
         title={entry.number ? `Journal #${entry.number}` : "Draft journal"}
         subtitle={entry.memo}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Journals", href: "/books/journals" },
           { label: entry.number ? `#${entry.number}` : "Draft" },
         ]}

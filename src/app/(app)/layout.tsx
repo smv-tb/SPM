@@ -50,6 +50,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const frameUser = {
     name: session.user.name || session.user.email || "Account",
     roleLabel: ROLE_LABELS[role ?? ""] ?? "",
+    role: role ?? null,
     orgName: company?.legalName || "Smartvie",
   };
 
@@ -64,7 +65,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </a>
       <Sidebar
         logoUrl={project?.logoUrl || null}
-        userRole={(session.user as { role?: string })?.role ?? null}
+        userRole={role ?? null}
         projects={(single?.projects ?? []).map((p) => ({ id: p.id, name: p.name }))}
         currentProjectId={portfolio ? currentProjectKey : null}
         fallbackProjectId={project?.id ?? null}

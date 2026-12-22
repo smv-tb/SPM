@@ -53,7 +53,7 @@ export function TrialBalanceClient({ asAt, trialBalance }: Props) {
         title="Trial balance"
         subtitle={`As at ${formatDate(asAt)}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Trial balance", href: "/books/trial-balance" },
         ]}
         actions={

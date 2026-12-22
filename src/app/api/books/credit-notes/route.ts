@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { toInvoiceLines } from "@/lib/accounting/input";
 import { approveCreditNote, createDraftCreditNote } from "@/lib/accounting/credit-notes";
@@ -69,25 +69,21 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     );
   }
 
-  try {
-    const note = await prisma.$transaction(async (tx) => {
-      const draft = await createDraftCreditNote(
-        tx,
-        {
-          contactId: data.contactId,
-          invoiceId: data.invoiceId ?? null,
-          issueDate: toLedgerDate(data.issueDate),
-          reference: data.reference,
-          notes: data.notes,
-          projectId: data.projectId,
-          lines: toInvoiceLines(data.lines),
-        },
-        guard.ctx.actor
-      );
-      return data.approve ? approveCreditNote(tx, draft.id, guard.ctx.actor) : draft;
-    });
-    return NextResponse.json(serializeCreditNote(note), { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+  const note = await prisma.$transaction(async (tx) => {
+    const draft = await createDraftCreditNote(
+      tx,
+      {
+        contactId: data.contactId,
+        invoiceId: data.invoiceId ?? null,
+        issueDate: toLedgerDate(data.issueDate),
+        reference: data.reference,
+        notes: data.notes,
+        projectId: data.projectId,
+        lines: toInvoiceLines(data.lines),
+      },
+      guard.ctx.actor
+    );
+    return data.approve ? approveCreditNote(tx, draft.id, guard.ctx.actor) : draft;
+  });
+  return NextResponse.json(serializeCreditNote(note), { status: 201 });
 });

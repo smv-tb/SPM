@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toPence } from "@/lib/money";
 import { BUSINESS_TIME_ZONE } from "@/lib/constants";
 import { calendarDateKey, toLedgerDate } from "@/lib/accounting/dates";
@@ -22,21 +22,17 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    const allocation = await prisma.$transaction(async (tx) =>
-      allocateSupplierPayment(
-        tx,
-        {
-          paymentId: id,
-          billId: data.billId,
-          amount: data.amount === undefined || data.amount === "" ? undefined : parseAmount(data.amount),
-          date: toLedgerDate(data.date ?? calendarDateKey(new Date(), BUSINESS_TIME_ZONE)),
-        },
-        guard.ctx.actor
-      )
-    );
-    return NextResponse.json({ id: allocation.id, amount: toPence(allocation.amount) }, { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+  const allocation = await prisma.$transaction(async (tx) =>
+    allocateSupplierPayment(
+      tx,
+      {
+        paymentId: id,
+        billId: data.billId,
+        amount: data.amount === undefined || data.amount === "" ? undefined : parseAmount(data.amount),
+        date: toLedgerDate(data.date ?? calendarDateKey(new Date(), BUSINESS_TIME_ZONE)),
+      },
+      guard.ctx.actor
+    )
+  );
+  return NextResponse.json({ id: allocation.id, amount: toPence(allocation.amount) }, { status: 201 });
 });

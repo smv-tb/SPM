@@ -56,7 +56,7 @@ export function ProfitAndLossClient({ projects, query, result }: Props) {
       title="Profit and loss"
       subtitle={"reports" in result ? period(result.reports[0]) : undefined}
       breadcrumbs={[
-        { label: "Books", href: "/books" },
+        { label: "Accounting", href: "/books" },
         { label: "Profit and loss", href: "/books/profit-and-loss" },
       ]}
       actions={

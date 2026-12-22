@@ -4,14 +4,10 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { FormLabel } from "@/components/ui/form-label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
@@ -23,6 +19,15 @@ import type { SerializedBill } from "@/lib/accounting/serialize";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { FileText, Image as ImageIcon, Paperclip, Trash2 } from "lucide-react";
 import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
+import {
+  DeleteDraftButton,
+  DetailField,
+  DetailsCard,
+  EditDraftFrame,
+  PostedAs,
+  VoidDialog,
+  useDocumentAction,
+} from "@/components/books/DocumentDetail";
 
 interface Props {
   bill: SerializedBill;
@@ -51,14 +56,12 @@ function describeRefusal(payload: { error?: string; problems?: { message: string
 }
 
 export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canEdit, canApprove, showVatCodes }: Props) {
-  const router = useRouter();
+  const action = useDocumentAction(describeRefusal);
+  const { busy, setBusy, error, setError, act, router } = action;
   const fileInput = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   const status = bill.status as BillStatus;
   const draft = isEditable(status);
@@ -66,19 +69,6 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
   const canAttach = canEdit && status !== "VOID" && bill.attachments.length < MAX_ATTACHMENTS_PER_BILL;
   const canPay = canEdit && (status === "APPROVED" || status === "PART_PAID") && bill.amountDue > 0;
   const livePayments = bill.payments.filter((p) => !p.releasedOn);
-
-  async function act(path: string, body?: unknown) {
-    setBusy(true);
-    setError("");
-    const res = await clientFetch(path, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
-    setBusy(false);
-    if (!res.ok) {
-      setError(describeRefusal(await res.json().catch(() => ({})), res.status));
-      return false;
-    }
-    router.refresh();
-    return true;
-  }
 
   async function upload(file: File) {
     setBusy(true);
@@ -107,43 +97,37 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
 
   if (editing) {
     return (
-      <>
-        <Topbar
-          title="Edit draft"
-          subtitle={bill.supplierName}
-          breadcrumbs={[
-            { label: "Accounting", href: "/books" },
-            { label: "Bills", href: "/books/bills" },
-            { label: "Draft", href: `/books/bills/${bill.id}` },
-          ]}
+      <EditDraftFrame
+        title="Edit draft"
+        subtitle={bill.supplierName}
+        breadcrumbs={[
+          { label: "Accounting", href: "/books" },
+          { label: "Bills", href: "/books/bills" },
+          { label: "Draft", href: `/books/bills/${bill.id}` },
+        ]}
+        mainClassName="p-4 lg:p-8"
+      >
+        <BillForm
+          suppliers={suppliers}
+          accounts={accounts}
+          canApprove={canApprove}
+          showVatCodes={showVatCodes}
+          bill={{
+            id: bill.id,
+            contactId: bill.contactId,
+            supplierReference: bill.supplierReference,
+            issueDate: bill.issueDate,
+            dueDate: bill.dueDate,
+            notes: bill.notes,
+            lines: bill.lines ?? [],
+          }}
+          onSaved={() => {
+            setEditing(false);
+            router.refresh();
+          }}
+          onCancel={() => setEditing(false)}
         />
-        <main className="flex-1 overflow-auto p-4 lg:p-8">
-          <Card>
-            <CardContent className="p-5">
-              <BillForm
-                suppliers={suppliers}
-                accounts={accounts}
-                canApprove={canApprove}
-                showVatCodes={showVatCodes}
-                bill={{
-                  id: bill.id,
-                  contactId: bill.contactId,
-                  supplierReference: bill.supplierReference,
-                  issueDate: bill.issueDate,
-                  dueDate: bill.dueDate,
-                  notes: bill.notes,
-                  lines: bill.lines ?? [],
-                }}
-                onSaved={() => {
-                  setEditing(false);
-                  router.refresh();
-                }}
-                onCancel={() => setEditing(false)}
-              />
-            </CardContent>
-          </Card>
-        </main>
-      </>
+      </EditDraftFrame>
     );
   }
 
@@ -182,12 +166,7 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
         <div className="flex flex-wrap items-center gap-3">
           <Badge variant={STATUS_VARIANT[status] ?? "neutral"}>{BILL_STATUS_LABEL[status] ?? status}</Badge>
           {bill.journalNumber !== null && (
-            <span className="text-sm text-muted-foreground">
-              Posted as{" "}
-              <Link href={`/books/journals/${bill.journalEntryId}`} className="text-primary hover:underline">
-                journal #{bill.journalNumber}
-              </Link>
-            </span>
+            <PostedAs journalEntryId={bill.journalEntryId} journalNumber={bill.journalNumber} />
           )}
         </div>
 
@@ -265,37 +244,15 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
           </Card>
 
           <div className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>Details</CardTitle>
-              </CardHeader>
-              <CardContent className="p-5 pt-0 space-y-3 text-sm">
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">From</p>
-                  <p className="font-medium">{bill.supplierName}</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Their invoice number</p>
-                  <p>{bill.supplierReference ?? "—"}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <p className="text-xs uppercase tracking-wider text-muted-foreground">Dated</p>
-                    <p>{formatDate(bill.issueDate)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs uppercase tracking-wider text-muted-foreground">Due</p>
-                    <p>{formatDate(bill.dueDate)}</p>
-                  </div>
-                </div>
-                {bill.notes && (
-                  <div>
-                    <p className="text-xs uppercase tracking-wider text-muted-foreground">Notes</p>
-                    <p className="whitespace-pre-line">{bill.notes}</p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <DetailsCard>
+              <DetailField label="From" value={bill.supplierName} valueClassName="font-medium" />
+              <DetailField label="Their invoice number" value={bill.supplierReference ?? "—"} />
+              <div className="grid grid-cols-2 gap-2">
+                <DetailField label="Dated" value={formatDate(bill.issueDate)} />
+                <DetailField label="Due" value={formatDate(bill.dueDate)} />
+              </div>
+              {bill.notes && <DetailField label="Notes" value={bill.notes} valueClassName="whitespace-pre-line" />}
+            </DetailsCard>
 
             {bill.payments.length > 0 && (
               <Card>
@@ -392,20 +349,12 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
 
         <div className="flex flex-wrap gap-2">
           {draft && canEdit && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={async () => {
-                if (!(await confirmDialog("Delete this draft and its attachments?"))) return;
-                setBusy(true);
-                const res = await clientFetch(`/api/books/bills/${bill.id}`, { method: "DELETE" });
-                setBusy(false);
-                if (res.ok) router.push("/books/bills");
-                else setError("Could not delete this draft");
-              }}
-            >
-              Delete draft
-            </Button>
+            <DeleteDraftButton
+              action={action}
+              url={`/api/books/bills/${bill.id}`}
+              listHref="/books/bills"
+              question="Delete this draft and its attachments?"
+            />
           )}
           {canApprove && status === "APPROVED" && (
             <Button variant="ghost" disabled={busy} onClick={() => setVoiding(true)}>
@@ -434,37 +383,20 @@ export function BillDetailClient({ bill, suppliers, accounts, bankAccounts, canE
         />
       )}
 
-      <Dialog open={voiding} onOpenChange={setVoiding}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Void this bill?</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              The posted journal is reversed today, not deleted, and the supplier&apos;s reference becomes free to enter
-              again.
-            </p>
-            <div>
-              <FormLabel htmlFor="void-reason">Reason</FormLabel>
-              <Input id="void-reason" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
-            </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setVoiding(false)} disabled={busy}>
-              Cancel
-            </Button>
-            <Button
-              disabled={busy || reason.trim().length === 0}
-              onClick={async () => {
-                if (await act(`/api/books/bills/${bill.id}/void`, { reason })) setVoiding(false);
-              }}
-            >
-              Void bill
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <VoidDialog
+        action={action}
+        open={voiding}
+        onOpenChange={setVoiding}
+        url={`/api/books/bills/${bill.id}/void`}
+        title="Void this bill?"
+        explanation={
+          <>
+            The posted journal is reversed today, not deleted, and the supplier&apos;s reference becomes free to enter
+            again.
+          </>
+        }
+        confirmLabel="Void bill"
+      />
     </>
   );
 }

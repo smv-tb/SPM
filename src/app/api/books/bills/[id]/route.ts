@@ -60,10 +60,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    await prisma.$transaction(async (tx) => deleteDraftBill(tx, id, guard.ctx.actor));
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  await prisma.$transaction(async (tx) => deleteDraftBill(tx, id, guard.ctx.actor));
+  return NextResponse.json({ ok: true });
 });

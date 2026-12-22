@@ -10,6 +10,7 @@ import { Topbar } from "@/components/layout/topbar";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Download, FileText } from "lucide-react";
 import { ledgerDateKey, toLedgerDate } from "@/lib/accounting/dates";
 import { ACCOUNT_TYPE_LABEL, NORMAL_BALANCE } from "@/lib/accounting/chart";
 import { loadAccountLedger } from "@/lib/accounting/account-ledger-query";
@@ -59,6 +60,10 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
     const text = qs.toString();
     return `/books/accounts/${id}${text ? `?${text}` : ""}`;
   };
+  // Downloads cover the whole window, not the page on screen.
+  const exportQuery = new URLSearchParams({ accountId: id });
+  if (from) exportQuery.set("from", ledgerDateKey(from));
+  if (to) exportQuery.set("to", ledgerDateKey(to));
   const firstShown = ledger.rows.length ? ledger.offset + 1 : 0;
   const lastShown = ledger.offset + ledger.rows.length;
 
@@ -76,10 +81,26 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
         title={`${account.code} ${account.name}`}
         subtitle={`${ACCOUNT_TYPE_LABEL[account.type]} account`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Accounts", href: "/books/accounts" },
           { label: account.code },
         ]}
+        actions={
+          ledger.total > 0 ? (
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" asChild>
+                <a href={`/api/books/reports/account-ledger/csv?${exportQuery}`}>
+                  <Download className="w-3.5 h-3.5" /> Export CSV
+                </a>
+              </Button>
+              <Button variant="outline" size="sm" asChild>
+                <a href={`/api/books/reports/account-ledger/pdf?${exportQuery}`} target="_blank" rel="noreferrer">
+                  <FileText className="w-3.5 h-3.5" /> PDF
+                </a>
+              </Button>
+            </div>
+          ) : null
+        }
       />
 
       <main className="flex-1 overflow-auto p-6 space-y-5">

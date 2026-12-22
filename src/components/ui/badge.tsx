@@ -66,17 +66,3 @@ export function PriorityBadge({ priority, size }: { priority: string; size?: "sm
   const cfg = map[priority] ?? { label: priority, variant: "neutral" };
   return <Badge variant={cfg.variant} size={size}>{cfg.label}</Badge>;
 }
-
-export function TagBadge({ name }: { name: string; color?: string }) {
-  const tagColors: Record<string, string> = {
-    "#Mori-Infra":   "bg-primary/10 text-primary ring-input",
-    "#Veda-Science": "bg-primary/10 text-primary ring-input",
-    "#Ops-Sales":    "bg-ledger-tint text-ledger ring-input",
-  };
-  const cls = tagColors[name] ?? "bg-muted text-muted-foreground ring-input";
-  return (
-    <span className={cn("inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset", cls)}>
-      {name}
-    </span>
-  );
-}

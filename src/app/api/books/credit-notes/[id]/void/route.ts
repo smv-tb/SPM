@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { voidCreditNote } from "@/lib/accounting/credit-notes";
 import { serializeCreditNote } from "@/lib/accounting/serialize";
 import { invoiceVoidSchema } from "@/schemas/books";
@@ -21,12 +21,8 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   const validation = invoiceVoidSchema.safeParse(await req.json());
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
-  try {
-    const note = await prisma.$transaction(async (tx) =>
-      voidCreditNote(tx, id, validation.data.reason, guard.ctx.actor)
-    );
-    return NextResponse.json(serializeCreditNote(note));
-  } catch (error) {
-    return booksError(error);
-  }
+  const note = await prisma.$transaction(async (tx) =>
+    voidCreditNote(tx, id, validation.data.reason, guard.ctx.actor)
+  );
+  return NextResponse.json(serializeCreditNote(note));
 });

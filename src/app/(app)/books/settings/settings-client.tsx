@@ -80,7 +80,7 @@ export function BooksSettingsClient({ settings, canEdit, canLock, canReopen }: P
         title="Books settings"
         subtitle="Company details, financial year and lock date"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Settings", href: "/books/settings" },
         ]}
       />

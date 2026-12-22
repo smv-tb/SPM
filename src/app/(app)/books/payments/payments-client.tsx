@@ -64,7 +64,7 @@ export function PaymentsClient({ payments, total, page, pageSize, kind, customer
         title="Payments"
         subtitle="Money received from customers, and refunds paid back"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Payments", href: "/books/payments" },
         ]}
         actions={

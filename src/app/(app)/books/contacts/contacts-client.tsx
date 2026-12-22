@@ -147,7 +147,7 @@ export function ContactsClient({ contacts, canEdit, canDelete, canPrivacy }: Pro
         title="Contacts"
         subtitle="Customers and suppliers"
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Contacts", href: "/books/contacts" },
         ]}
         actions={

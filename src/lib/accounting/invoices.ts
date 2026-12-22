@@ -452,8 +452,3 @@ export async function voidInvoice(tx: Tx, id: string, reason: string, actor: Aud
 }
 
 export type InvoiceWithLines = Prisma.InvoiceGetPayload<{ include: typeof withLines }>;
-
-/** Convenience for callers that only need the money as pence. */
-export function invoiceTotalPence(invoice: { total: Prisma.Decimal | string | number }): Pence {
-  return toPence(invoice.total);
-}

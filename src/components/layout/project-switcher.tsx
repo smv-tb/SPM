@@ -28,7 +28,7 @@ export function ProjectSwitcher({ projects, currentId, fallbackId }: Props) {
 
   if (projects.length === 0) {
     return (
-      <Link href="/settings/projects" className="block mb-3 px-4 py-2.5 rounded-md border border-dashed border-[#6B7C73] text-sm text-sidebar-foreground hover:bg-white/5">
+      <Link href="/settings/projects" className="block px-4 py-2.5 rounded-md border border-dashed border-sidebar-border text-sm text-sidebar-foreground hover:bg-white/5">
         Create your first project
       </Link>
     );
@@ -49,9 +49,9 @@ export function ProjectSwitcher({ projects, currentId, fallbackId }: Props) {
   }
 
   return (
-    <div className="mb-3">
+    <div>
       <label htmlFor="project-switcher" className="flex items-center gap-1.5 px-1 mb-1.5 text-xs font-semibold text-sidebar-foreground">
-        <FolderKanban className="w-3 h-3" /> Project
+        <FolderKanban className="w-3 h-3" aria-hidden /> Project
       </label>
       <select
         id="project-switcher"
@@ -61,7 +61,7 @@ export function ProjectSwitcher({ projects, currentId, fallbackId }: Props) {
           if (e.target.value === "__manage") router.push("/settings/projects");
           else void choose(e.target.value);
         }}
-        className="w-full h-10 px-3 rounded-md bg-black/25 border border-[#6B7C73] text-sm text-white focus-visible:outline-2 focus-visible:outline-sidebar-active disabled:opacity-60"
+        className="w-full h-10 px-3 rounded-md bg-black/25 border border-sidebar-border text-sm text-white focus-visible:outline-2 focus-visible:outline-sidebar-active disabled:opacity-60"
       >
         {portfolio && projects.length > 1 && <option value={ALL_PROJECTS}>All projects</option>}
         {projects.map((p) => (

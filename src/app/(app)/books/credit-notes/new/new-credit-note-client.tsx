@@ -35,7 +35,7 @@ export function NewCreditNoteClient({ customers, products, creditFor, initialLin
             : "Credit for a customer — saved as a draft until approved"
         }
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Credit notes", href: "/books/credit-notes" },
           { label: "New", href: "/books/credit-notes/new" },
         ]}

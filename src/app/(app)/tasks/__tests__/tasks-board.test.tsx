@@ -10,7 +10,7 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
  */
 
 const refresh = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn(), replace: vi.fn() }), usePathname: () => "/tasks" }));
 vi.mock("@/components/ui/custom-field-columns", () => ({
   useCustomFieldColumns: () => ({ columns: [], cell: () => "", reload: vi.fn() }),
 }));

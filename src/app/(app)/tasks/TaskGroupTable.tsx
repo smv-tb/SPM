@@ -20,7 +20,8 @@ interface Props {
 
 export function TaskGroupTable({ group, customFields: cf, sortKey, sortDir, onSort, updatingId, onInlineUpdate, onEdit, onDelete }: Props) {
   return (
-    <div className="overflow-x-auto">
+    // relative: contains the sr-only "Actions" label, which otherwise widens the whole page on phones.
+    <div className="relative overflow-x-auto">
       <table className="text-sm border-collapse min-w-full">
         <thead>
           <tr className="border-b-2 border-input">

@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { fileVatReturn, listVatReturns, loadVatReturnContext } from "@/lib/accounting/vat-returns";
 import { vatReturnFileSchema } from "@/schemas/books";
@@ -11,12 +11,8 @@ import { vatReturnFileSchema } from "@/schemas/books";
 export const GET = withErrorHandler(async (req: NextRequest) => {
   const guard = await requireBooks(req, "books:view");
   if (!guard.ok) return guard.response;
-  try {
-    const [returns, context] = await Promise.all([listVatReturns(prisma), loadVatReturnContext(prisma)]);
-    return NextResponse.json({ returns, context });
-  } catch (error) {
-    return booksError(error);
-  }
+  const [returns, context] = await Promise.all([listVatReturns(prisma), loadVatReturnContext(prisma)]);
+  return NextResponse.json({ returns, context });
 });
 
 /**
@@ -32,20 +28,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    const filed = await prisma.$transaction((tx) =>
-      fileVatReturn(tx, {
-        from: toLedgerDate(data.from),
-        to: toLedgerDate(data.to),
-        reference: data.reference ?? null,
-        expected: data.expected,
-        actor: guard.ctx.actor,
-        actorName: guard.ctx.session.user?.name ?? null,
-        ipAddress: guard.ctx.ipAddress,
-      })
-    );
-    return NextResponse.json(filed, { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+  const filed = await prisma.$transaction((tx) =>
+    fileVatReturn(tx, {
+      from: toLedgerDate(data.from),
+      to: toLedgerDate(data.to),
+      reference: data.reference ?? null,
+      expected: data.expected,
+      actor: guard.ctx.actor,
+      actorName: guard.ctx.session.user?.name ?? null,
+      ipAddress: guard.ctx.ipAddress,
+    })
+  );
+  return NextResponse.json(filed, { status: 201 });
 });

@@ -6,12 +6,19 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select-native";
 import { FormLabel } from "@/components/ui/form-label";
-import { clientFetch } from "@/lib/client-fetch";
-import { formatPence, fromPence, toPence } from "@/lib/money";
+import { formatPence, fromPence } from "@/lib/money";
 import { calendarDateKey, toLedgerDate, ledgerDateKey } from "@/lib/accounting/dates";
-import { describePaymentTerms, dueDateFrom, lineAmountPence, toMilli } from "@/lib/accounting/sales";
+import { describePaymentTerms, dueDateFrom } from "@/lib/accounting/sales";
 import { lineVatPence, vatCodesFor, vatTotalsByCode } from "@/lib/accounting/vat-codes";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
+import {
+  FormFooter,
+  LineAmountCell,
+  ProblemList,
+  VatBreakdown,
+  safeLineAmount,
+  useDocumentSave,
+} from "@/components/books/document-form";
 
 export interface InvoiceCustomer {
   id: string;
@@ -94,12 +101,6 @@ interface Props {
   onCancel: () => void;
 }
 
-interface Problem {
-  code: string;
-  message: string;
-  line?: number;
-}
-
 const SALES_VAT_CODES = vatCodesFor("sales");
 
 const emptyLine = (): InvoiceLineValue => ({
@@ -113,15 +114,6 @@ const emptyLine = (): InvoiceLineValue => ({
   incomeAccountId: "",
   vatCode: "",
 });
-
-/** Pence for the running total; unparseable text reads as zero until submit says so. */
-function safeAmount(line: InvoiceLineValue): number {
-  try {
-    return lineAmountPence(toMilli(line.quantity || "0"), toPence(line.unitPrice || "0"));
-  } catch {
-    return 0;
-  }
-}
 
 function toLineValue(l: ExistingInvoice["lines"][number]): InvoiceLineValue {
   return {
@@ -159,9 +151,7 @@ export function InvoiceForm({
   const [lines, setLines] = useState<InvoiceLineValue[]>(
     (invoice?.lines ?? initialLines)?.map(toLineValue) ?? [emptyLine()]
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [problems, setProblems] = useState<Problem[]>([]);
+  const { busy, error, generalProblems, problemsFor, save } = useDocumentSave(onSaved);
 
   const customer = customers.find((c) => c.id === contactId) ?? null;
   const termsDays = Number.isInteger(Number(terms)) && Number(terms) >= 0 ? Number(terms) : 0;
@@ -169,7 +159,7 @@ export function InvoiceForm({
   const priced = useMemo(
     () =>
       lines.map((line) => {
-        const amount = safeAmount(line);
+        const amount = safeLineAmount(line);
         return { amount, vatAmount: lineVatPence(amount, line.vatCode || null), vatCode: line.vatCode || null };
       }),
     [lines]
@@ -215,11 +205,7 @@ export function InvoiceForm({
     if (picked && !invoice) setTerms(String(picked.paymentTermsDays));
   }
 
-  async function submit(approve: boolean) {
-    setBusy(true);
-    setError("");
-    setProblems([]);
-
+  function submit(approve: boolean) {
     const body = {
       contactId,
       issueDate,
@@ -243,42 +229,9 @@ export function InvoiceForm({
       approve,
     };
 
-    const res = await clientFetch(invoice ? `${endpoint}/${invoice.id}` : endpoint, {
-      method: invoice ? "PUT" : "POST",
-      body: JSON.stringify(body),
-    });
-    setBusy(false);
 
-    if (!res.ok) {
-      const payload = await res.json().catch(() => ({}));
-      setError(payload.error ?? `Request failed (${res.status})`);
-      setProblems(Array.isArray(payload.problems) ? payload.problems : []);
-      return;
-    }
-
-    const saved = await res.json();
-
-    // POST can approve as it creates; PUT only saves, so an existing draft
-    // takes the approve step separately.
-    if (approve && invoice) {
-      setBusy(true);
-      const approved = await clientFetch(`${endpoint}/${invoice.id}/approve`, {
-        method: "POST",
-      });
-      setBusy(false);
-      if (!approved.ok) {
-        const payload = await approved.json().catch(() => ({}));
-        setError(payload.error ?? `Could not approve (${approved.status})`);
-        setProblems(Array.isArray(payload.problems) ? payload.problems : []);
-        return;
-      }
-    }
-
-    onSaved(saved.id);
+    return save({ createUrl: endpoint, existingUrl: invoice ? `${endpoint}/${invoice.id}` : null, body, approve });
   }
-
-  const generalProblems = problems.filter((p) => p.line === undefined);
-  const problemFor = (index: number) => problems.filter((p) => p.line === index + 1);
 
   return (
     <div className="space-y-5">
@@ -405,18 +358,12 @@ export function InvoiceForm({
                   onChange={(e) => update(index, { unitPrice: e.target.value })}
                 />
               </div>
-              <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2 pt-2">
-                <span className="tabular-nums">{formatPence(safeAmount(line))}</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Remove line ${index + 1}`}
-                  disabled={lines.length === 1}
-                  onClick={() => setLines((c) => c.filter((_, i) => i !== index))}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Button>
-              </div>
+              <LineAmountCell
+                amount={safeLineAmount(line)}
+                index={index}
+                onlyLine={lines.length === 1}
+                onRemove={() => setLines((c) => c.filter((_, i) => i !== index))}
+              />
             </div>
 
             <div className={showVatCodes ? "grid grid-cols-1 md:grid-cols-12 gap-2" : undefined}>
@@ -444,11 +391,7 @@ export function InvoiceForm({
               )}
             </div>
 
-            {problemFor(index).map((p) => (
-              <p key={p.code} className="text-sm text-red-600">
-                {p.message}
-              </p>
-            ))}
+            <ProblemList problems={problemsFor(index)} />
           </div>
         ))}
 
@@ -483,14 +426,7 @@ export function InvoiceForm({
             <span className="text-muted-foreground">Subtotal</span>
             <span className="tabular-nums">{formatPence(subtotal)}</span>
           </div>
-          {vatRows
-            .filter((row) => row.vat !== 0)
-            .map((row) => (
-              <div key={row.code} className="flex justify-between">
-                <span className="text-muted-foreground">VAT {row.rateBp / 100}% on {formatPence(row.net)}</span>
-                <span className="tabular-nums">{formatPence(row.vat)}</span>
-              </div>
-            ))}
+          <VatBreakdown rows={vatRows} />
           <div className="flex justify-between font-semibold text-base">
             <span>{isCredit ? "Total credit" : "Total"}</span>
             <span className="tabular-nums">{formatPence(total)}</span>
@@ -513,26 +449,16 @@ export function InvoiceForm({
         </div>
       </div>
 
-      {generalProblems.map((p) => (
-        <p key={p.code} className="text-sm text-red-600">
-          {p.message}
-        </p>
-      ))}
-      {error && <p className="text-sm text-red-600">{error}</p>}
-
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button variant="outline" disabled={busy || !contactId} onClick={() => submit(false)}>
-          Save draft
-        </Button>
-        {canApprove && (
-          <Button disabled={busy || !contactId || total <= 0} onClick={() => submit(true)}>
-            Approve
-          </Button>
-        )}
-      </div>
+      <FormFooter
+        generalProblems={generalProblems}
+        error={error}
+        busy={busy}
+        ready={Boolean(contactId)}
+        total={total}
+        canApprove={canApprove}
+        onCancel={onCancel}
+        onSubmit={submit}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { requireSameProject } from "@/lib/project-refs";
-import { requireEntityAccess, requireProjectAccess } from "@/lib/project-access";
+import { requireEntityAccess } from "@/lib/project-access";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";

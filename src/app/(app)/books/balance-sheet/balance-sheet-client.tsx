@@ -76,7 +76,7 @@ export function BalanceSheetClient({ sheets, rows, includeZero }: Props) {
         title="Balance sheet"
         subtitle={`As at ${formatDate(main.asAt)}`}
         breadcrumbs={[
-          { label: "Books", href: "/books" },
+          { label: "Accounting", href: "/books" },
           { label: "Balance sheet", href: "/books/balance-sheet" },
         ]}
         actions={
