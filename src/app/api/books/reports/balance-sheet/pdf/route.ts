@@ -9,7 +9,7 @@ import { COMPANY_SETTINGS_ID } from "@/lib/accounting/posting";
 import { loadBalanceSheet } from "@/lib/accounting/balance-sheet-query";
 import { balanceSheetRows } from "@/lib/accounting/balance-sheet";
 import { reportDates } from "@/lib/accounting/report-request";
-import { columnDate, renderReportPdf } from "@/lib/accounting/report-pdf";
+import { columnDate, renderReportPdf, reportCompany } from "@/lib/accounting/report-pdf";
 
 /** The balance sheet as a PDF for the accountant, as at a date (and a comparative). */
 export const GET = withErrorHandler(async (req: NextRequest) => {
@@ -24,11 +24,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const [main] = sheets;
   const pdf = await renderReportPdf({
     title: "Balance sheet",
-    company: {
-      legalName: settings?.legalName ?? "",
-      companyNumber: settings?.companyNumber ?? null,
-      placeOfRegistration: settings?.placeOfRegistration ?? null,
-    },
+    company: reportCompany(settings),
     subtitle: `As at ${columnDate(main.asAt)}${compare ? `, compared with ${columnDate(sheets[1].asAt)}` : ""}`,
     columns: sheets.map((s) => columnDate(s.asAt)),
     rows: balanceSheetRows(sheets, { includeZero: params.get("includeZero") === "true" }),

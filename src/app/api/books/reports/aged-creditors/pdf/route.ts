@@ -9,7 +9,7 @@ import { ledgerDateKey } from "@/lib/accounting/dates";
 import { reportDates } from "@/lib/accounting/report-request";
 import { loadAgedCreditors } from "@/lib/accounting/aged-creditors-query";
 import { AGED_CREDITORS_COLUMNS, agedDebtorsRows } from "@/lib/accounting/report-rows";
-import { columnDate, renderReportPdf } from "@/lib/accounting/report-pdf";
+import { columnDate, renderReportPdf, reportCompany } from "@/lib/accounting/report-pdf";
 
 /** Aged creditors as a PDF, as at a date. */
 export const GET = withErrorHandler(async (req: NextRequest) => {
@@ -23,11 +23,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const key = ledgerDateKey(asAt);
   const pdf = await renderReportPdf({
     title: "Aged creditors",
-    company: {
-      legalName: settings?.legalName ?? "",
-      companyNumber: settings?.companyNumber ?? null,
-      placeOfRegistration: settings?.placeOfRegistration ?? null,
-    },
+    company: reportCompany(settings),
     subtitle: `What we owed suppliers on ${columnDate(key)}, by how late it is`,
     columns: AGED_CREDITORS_COLUMNS,
     rows: agedDebtorsRows(report),

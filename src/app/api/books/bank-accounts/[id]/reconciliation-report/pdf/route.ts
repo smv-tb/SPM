@@ -14,7 +14,7 @@ import {
   bankReconciliationRows,
   bankReconciliationWarning,
 } from "@/lib/accounting/bank-reconciliation-report";
-import { columnDate, renderReportPdf } from "@/lib/accounting/report-pdf";
+import { columnDate, renderReportPdf, reportCompany } from "@/lib/accounting/report-pdf";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -37,11 +37,7 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   const key = ledgerDateKey(asAt);
   const pdf = await renderReportPdf({
     title: "Bank reconciliation",
-    company: {
-      legalName: settings?.legalName ?? "",
-      companyNumber: settings?.companyNumber ?? null,
-      placeOfRegistration: settings?.placeOfRegistration ?? null,
-    },
+    company: reportCompany(settings),
     subtitle: `${account.name} (${account.ledgerAccount.code}) as at ${columnDate(key)}`,
     columns: [owed ? "Owed" : "Amount"],
     rows: bankReconciliationRows(report, owed),

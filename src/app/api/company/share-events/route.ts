@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { allotShares, cancelShares, transferShares } from "@/lib/companies-house/share-register-service";
 import { serializeShareEvent } from "@/lib/companies-house/serialize";
@@ -42,20 +42,16 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    const event = await prisma.$transaction((tx) => {
-      const date = toLedgerDate(data.date);
-      switch (data.kind) {
-        case "ALLOTMENT":
-          return allotShares(tx, { ...data, date }, guard.ctx.actor);
-        case "TRANSFER":
-          return transferShares(tx, { ...data, date }, guard.ctx.actor);
-        case "CANCELLATION":
-          return cancelShares(tx, { ...data, date }, guard.ctx.actor);
-      }
-    });
-    return NextResponse.json(serializeShareEvent(event), { status: 201 });
-  } catch (error) {
-    return booksError(error);
-  }
+  const event = await prisma.$transaction((tx) => {
+    const date = toLedgerDate(data.date);
+    switch (data.kind) {
+      case "ALLOTMENT":
+        return allotShares(tx, { ...data, date }, guard.ctx.actor);
+      case "TRANSFER":
+        return transferShares(tx, { ...data, date }, guard.ctx.actor);
+      case "CANCELLATION":
+        return cancelShares(tx, { ...data, date }, guard.ctx.actor);
+    }
+  });
+  return NextResponse.json(serializeShareEvent(event), { status: 201 });
 });

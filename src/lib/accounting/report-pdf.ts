@@ -19,9 +19,20 @@ const RULE = rgb(0.85, 0.87, 0.9);
 /** Wide columns for a few amounts; narrower, smaller type when there are many (aged debtors). */
 const columnWidth = (count: number) => (count > 4 ? 58 : 92);
 
+type ReportCompany = { legalName: string; companyNumber: string | null; placeOfRegistration: string | null };
+
+/** Company settings as a report's footer needs them; a missing row prints blanks, not a crash. */
+export function reportCompany(settings: ReportCompany | null): ReportCompany {
+  return {
+    legalName: settings?.legalName ?? "",
+    companyNumber: settings?.companyNumber ?? null,
+    placeOfRegistration: settings?.placeOfRegistration ?? null,
+  };
+}
+
 export interface ReportPdf {
   title: string;
-  company: { legalName: string; companyNumber: string | null; placeOfRegistration: string | null };
+  company: ReportCompany;
   /** "As at 31/10/26", printed under the title. */
   subtitle: string;
   /** One heading per amount column, e.g. the dates. */

@@ -11,7 +11,6 @@ export const FUNDING_MAX_PAGE_LIMIT = 500;
 export const BCRYPT_ROUNDS = 12;
 
 // Currency / Locale (from environment or sensible defaults)
-export const DEFAULT_CURRENCY = process.env.NEXT_PUBLIC_DEFAULT_CURRENCY ?? "GBP";
 export const DEFAULT_LOCALE = process.env.NEXT_PUBLIC_DEFAULT_LOCALE ?? "en-GB";
 export const DEFAULT_DATE_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
 /**
@@ -24,16 +23,5 @@ export const BUSINESS_TIME_ZONE = process.env.NEXT_PUBLIC_BUSINESS_TIME_ZONE ?? 
 // Baked in at build time, so set it before `docker compose build`.
 export const SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? "";
 
-// CSV
-export const CSV_CHUNK_SIZE = 1000;
-
 // Brand / Display
 export const ORGANIZATION_NAME = "Smartvie Ecosystem";
-export const APP_SUPPORT_EMAIL = process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? "";
-
-// Shared Prisma select fields
-export const USER_SELECT_FIELDS = {
-  id: true,
-  name: true,
-  email: true,
-} as const;

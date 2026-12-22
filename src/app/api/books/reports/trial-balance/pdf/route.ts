@@ -10,7 +10,7 @@ import { ledgerDateKey } from "@/lib/accounting/dates";
 import { reportDates } from "@/lib/accounting/report-request";
 import { loadTrialBalance } from "@/lib/accounting/trial-balance-query";
 import { TRIAL_BALANCE_COLUMNS, trialBalanceRows } from "@/lib/accounting/report-rows";
-import { columnDate, renderReportPdf } from "@/lib/accounting/report-pdf";
+import { columnDate, renderReportPdf, reportCompany } from "@/lib/accounting/report-pdf";
 
 /** The trial balance as a PDF, as at a date. */
 export const GET = withErrorHandler(async (req: NextRequest) => {
@@ -24,11 +24,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   const key = ledgerDateKey(asAt);
   const pdf = await renderReportPdf({
     title: "Trial balance",
-    company: {
-      legalName: settings?.legalName ?? "",
-      companyNumber: settings?.companyNumber ?? null,
-      placeOfRegistration: settings?.placeOfRegistration ?? null,
-    },
+    company: reportCompany(settings),
     subtitle: `As at ${columnDate(key)}`,
     columns: TRIAL_BALANCE_COLUMNS,
     rows: trialBalanceRows(tb),

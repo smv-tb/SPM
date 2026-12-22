@@ -157,10 +157,6 @@ export function diffIdSet(changes: FieldChanges, key: string, before: string[], 
   if (JSON.stringify(from) !== JSON.stringify(to)) changes[key] = { from, to };
 }
 
-export function withChanges<T extends object>(record: T, changes: FieldChanges): T & { changes: FieldChanges } {
-  return { ...record, changes };
-}
-
 // ─── Owners ─────────────────────────────────────────────────────────────────
 
 interface OwnableTask {
