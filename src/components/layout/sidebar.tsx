@@ -24,6 +24,7 @@ import {
   Receipt,
   Hourglass,
   HandCoins,
+  CalendarCheck,
   CalendarClock,
   Scale,
   TrendingUp,
@@ -106,6 +107,7 @@ const navGroups: NavGroup[] = [
       { href: "/books/profit-and-loss", label: "Profit and loss", icon: TrendingUp },
       { href: "/books/balance-sheet", label: "Balance sheet",  icon: BarChart3 },
       { href: "/books/vat-return",    label: "VAT return",     icon: Percent },
+      { href: "/books/year-end",      label: "Year end",       icon: CalendarCheck },
     ],
   },
   {

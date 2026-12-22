@@ -53,6 +53,7 @@ svc journal-receipts-service.ts
 svc balance-sheet.ts
 svc profit-and-loss.ts
 svc vat-return-service.ts
+svc year-end-service.ts
 sql contact-anonymisation.sql
 svc contact-privacy-service.ts
 

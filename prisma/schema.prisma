@@ -242,14 +242,16 @@ model LedgerAccount {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  lines            JournalLine[]
-  products         ProductService[]  @relation("ProductIncomeAccount")
-  invoiceLines     InvoiceLine[]     @relation("InvoiceLineIncomeAccount")
-  creditNoteLines  CreditNoteLine[]  @relation("CreditNoteLineIncomeAccount")
-  customerPayments CustomerPayment[] @relation("PaymentBankAccount")
-  billLines        BillLine[]        @relation("BillLineAccount")
-  supplierPayments SupplierPayment[] @relation("SupplierPaymentBankAccount")
-  bankAccount      BankAccount?
+  lines             JournalLine[]
+  products          ProductService[]  @relation("ProductIncomeAccount")
+  invoiceLines      InvoiceLine[]     @relation("InvoiceLineIncomeAccount")
+  creditNoteLines   CreditNoteLine[]  @relation("CreditNoteLineIncomeAccount")
+  customerPayments  CustomerPayment[] @relation("PaymentBankAccount")
+  billLines         BillLine[]        @relation("BillLineAccount")
+  supplierPayments  SupplierPayment[] @relation("SupplierPaymentBankAccount")
+  bankAccount       BankAccount?
+  fixedAssets       FixedAsset[]      @relation("FixedAssetAccount")
+  depreciatedAssets FixedAsset[]      @relation("FixedAssetDepreciationAccount")
 
   @@index([type])
   @@map("ledger_accounts")
@@ -265,6 +267,14 @@ enum JournalSourceType {
   REVERSAL
   OPENING_BALANCE
   SYSTEM
+  /// Year-end close: income and expense balances into retained earnings (Phase 9.3).
+  YEAR_END
+  /// An accrual or prepayment, posted with its reversal on the next year's first day (9.2).
+  ADJUSTMENT
+  /// The year's depreciation run (9.2).
+  DEPRECIATION
+  /// Deferred grant income released to the P&L (9.2).
+  GRANT_RELEASE
 }
 
 model JournalEntry {
@@ -298,6 +308,8 @@ model JournalEntry {
   attachments     JournalAttachment[]
   receiptWaiver   ReceiptWaiver?
   shareEvent      ShareEvent?
+  closesYear      FinancialYear?      @relation("YearClosingJournal")
+  disposesAsset   FixedAsset?         @relation("FixedAssetDisposal")
 
   @@unique([sourceType, sourceId])
   @@index([date])
@@ -325,6 +337,8 @@ model JournalLine {
   entry      JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
   account    LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
   reconciled ReconciledJournalLine?
+  /// R&D cost tag (Phase 9, R.1): kept apart because posted lines are immutable.
+  rdCostTag  RdCostTag?
   /// The filed VAT return that counted this line, if any (roadmap 7.2).
   vatReturn  VatReturnLine?
 
@@ -382,27 +396,27 @@ model ReceiptWaiver {
 /// a line posted late into a filed period goes on the next return instead.
 /// Both tables are insert-only (triggers in `_add_vat_returns`).
 model VatReturn {
-  id          String    @id @default(uuid())
-  periodStart DateTime  @db.Date
-  periodEnd   DateTime  @db.Date
+  id          String   @id @default(uuid())
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
   /// Boxes 1-5 to the penny; 6-9 whole pounds (CHECK).
-  box1        Decimal   @db.Decimal(14, 2)
-  box2        Decimal   @db.Decimal(14, 2)
-  box3        Decimal   @db.Decimal(14, 2)
-  box4        Decimal   @db.Decimal(14, 2)
-  box5        Decimal   @db.Decimal(14, 2)
-  box6        Decimal   @db.Decimal(14, 2)
-  box7        Decimal   @db.Decimal(14, 2)
-  box8        Decimal   @db.Decimal(14, 2)
-  box9        Decimal   @db.Decimal(14, 2)
+  box1        Decimal  @db.Decimal(14, 2)
+  box2        Decimal  @db.Decimal(14, 2)
+  box3        Decimal  @db.Decimal(14, 2)
+  box4        Decimal  @db.Decimal(14, 2)
+  box5        Decimal  @db.Decimal(14, 2)
+  box6        Decimal  @db.Decimal(14, 2)
+  box7        Decimal  @db.Decimal(14, 2)
+  box8        Decimal  @db.Decimal(14, 2)
+  box9        Decimal  @db.Decimal(14, 2)
   /// HMRC's receipt or the accountant's submission reference, if given.
   reference   String?
-  filedAt     DateTime  @default(now())
+  filedAt     DateTime @default(now())
   /// Who marked it filed: no foreign key, since the row can never be updated
   /// (a deleted user would need SET NULL). The name is kept as it was then.
   filedById   String?
   filedByName String?
-  createdAt   DateTime  @default(now())
+  createdAt   DateTime @default(now())
 
   lines VatReturnLine[]
 
@@ -875,8 +889,9 @@ model BillLine {
   /// May be empty on a draft; approval needs one on every line.
   accountId   String?
 
-  bill    Bill           @relation(fields: [billId], references: [id], onDelete: Cascade)
-  account LedgerAccount? @relation("BillLineAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  bill       Bill           @relation(fields: [billId], references: [id], onDelete: Cascade)
+  account    LedgerAccount? @relation("BillLineAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  fixedAsset FixedAsset?
 
   @@unique([billId, lineNumber])
   @@index([accountId])
@@ -1241,41 +1256,43 @@ model User {
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
 
-  accounts               Account[]
-  sessions               Session[]
-  taskAssignments        TaskAssignment[]
-  resources              Resource[]
-  createdProjects        Project[]               @relation("ProjectCreator")
-  livingLabCosts         LivingLabCost[]
-  cashTransactions       CashTransaction[]       @relation("CashTransactionCreator")
-  journalsCreated        JournalEntry[]          @relation("JournalCreator")
-  journalsPosted         JournalEntry[]          @relation("JournalPoster")
-  invoicesCreated        Invoice[]               @relation("InvoiceCreator")
-  invoicesApproved       Invoice[]               @relation("InvoiceApprover")
-  creditNotesCreated     CreditNote[]            @relation("CreditNoteCreator")
-  creditNotesApproved    CreditNote[]            @relation("CreditNoteApprover")
-  creditAllocations      CreditAllocation[]
-  customerPayments       CustomerPayment[]       @relation("PaymentCreator")
-  statementImports       StatementImport[]       @relation("StatementImporter")
-  reconciliations        BankReconciliation[]
-  statementUndos         StatementImport[]       @relation("StatementUndoer")
-  paymentAllocations     PaymentAllocation[]
-  billsCreated           Bill[]                  @relation("BillCreator")
-  billsApproved          Bill[]                  @relation("BillApprover")
-  billAttachments        BillAttachment[]        @relation("BillAttachmentUploader")
-  journalAttachments     JournalAttachment[]     @relation("JournalAttachmentUploader")
-  shareEvents            ShareEvent[]            @relation("ShareEventCreator")
-  receiptWaivers         ReceiptWaiver[]         @relation("ReceiptWaiverCreator")
-  supplierPayments       SupplierPayment[]       @relation("SupplierPaymentCreator")
-  billPaymentAllocations BillPaymentAllocation[]
-  recoveryCodes          RecoveryCode[]
-  stepUps                StepUpVerification[]
+  accounts                Account[]
+  sessions                Session[]
+  taskAssignments         TaskAssignment[]
+  resources               Resource[]
+  createdProjects         Project[]                @relation("ProjectCreator")
+  livingLabCosts          LivingLabCost[]
+  cashTransactions        CashTransaction[]        @relation("CashTransactionCreator")
+  journalsCreated         JournalEntry[]           @relation("JournalCreator")
+  journalsPosted          JournalEntry[]           @relation("JournalPoster")
+  invoicesCreated         Invoice[]                @relation("InvoiceCreator")
+  invoicesApproved        Invoice[]                @relation("InvoiceApprover")
+  creditNotesCreated      CreditNote[]             @relation("CreditNoteCreator")
+  creditNotesApproved     CreditNote[]             @relation("CreditNoteApprover")
+  creditAllocations       CreditAllocation[]
+  customerPayments        CustomerPayment[]        @relation("PaymentCreator")
+  statementImports        StatementImport[]        @relation("StatementImporter")
+  reconciliations         BankReconciliation[]
+  statementUndos          StatementImport[]        @relation("StatementUndoer")
+  paymentAllocations      PaymentAllocation[]
+  billsCreated            Bill[]                   @relation("BillCreator")
+  billsApproved           Bill[]                   @relation("BillApprover")
+  billAttachments         BillAttachment[]         @relation("BillAttachmentUploader")
+  journalAttachments      JournalAttachment[]      @relation("JournalAttachmentUploader")
+  shareEvents             ShareEvent[]             @relation("ShareEventCreator")
+  receiptWaivers          ReceiptWaiver[]          @relation("ReceiptWaiverCreator")
+  closedYears             FinancialYear[]          @relation("FinancialYearCloser")
+  yearEndAcknowledgements YearEndAcknowledgement[] @relation("YearEndAcknowledger")
+  supplierPayments        SupplierPayment[]        @relation("SupplierPaymentCreator")
+  billPaymentAllocations  BillPaymentAllocation[]
+  recoveryCodes           RecoveryCode[]
+  stepUps                 StepUpVerification[]
+  apiTokens               ApiToken[]
 
   @@index([role])
   @@index([isActive])
   @@index([defaultProjectId])
   @@map("users")
-  apiTokens ApiToken[]
 }
 
 /// One-time codes for a lost authenticator. Only a SHA-256 of an 80-bit code is
@@ -1587,9 +1604,10 @@ model FundingRecord {
   contactEmail   String?
   funderUrl      String?
 
-  project  Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  phase    Phase?           @relation(fields: [phaseId], references: [id])
-  tranches FundingTranche[]
+  project              Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  phase                Phase?                @relation(fields: [phaseId], references: [id])
+  tranches             FundingTranche[]
+  grantReleaseSchedule GrantReleaseSchedule?
 
   @@index([projectId])
   @@index([section])
@@ -1708,24 +1726,24 @@ model CustomFieldValue {
 /// A Hermes (MCP) credential with its own name, scopes, expiry and optional IP allowlist (S4.1).
 /// The secret is shown once at creation; only its SHA-256 is stored. Scopes cannot change: revoke and issue a new one.
 model ApiToken {
-  id          String    @id @default(uuid())
-  name        String
+  id             String    @id @default(uuid())
+  name           String
   /// The 8 hex characters after `svp_` — what the screen and the logs show.
-  prefix      String    @unique
+  prefix         String    @unique
   /// SHA-256 of the whole token (it is 256 random bits, so a plain hash is enough).
-  tokenHash   String    @unique
-  scopes      String[]
+  tokenHash      String    @unique
+  scopes         String[]
   /// Exact IPv4/IPv6 addresses or IPv4 CIDR ranges; empty means any address.
-  allowedIps  String[]
-  createdById String?
-  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  allowedIps     String[]
+  createdById    String?
+  createdBy      User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
   /// Snapshot of who issued it, which survives the user's deletion.
   createdByLabel String?
-  createdAt   DateTime  @default(now())
-  expiresAt   DateTime
-  lastUsedAt  DateTime?
-  lastUsedIp  String?
-  revokedAt   DateTime?
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime
+  lastUsedAt     DateTime?
+  lastUsedIp     String?
+  revokedAt      DateTime?
 
   @@map("api_tokens")
 }
@@ -1825,4 +1843,153 @@ model ShareEvent {
   @@index([fromMemberId])
   @@index([toMemberId])
   @@map("share_events")
+}
+
+// ─── Year-end (Phase 9; design in docs/accounting/PHASE-9-PLAN.md) ──────────
+
+enum FinancialYearStatus {
+  OPEN
+  CLOSED
+}
+
+/// A financial year the books have done something with: a checklist
+/// acknowledgement, a close. Years are worked out from CompanySettings'
+/// year start and stored only when needed, so a row's absence means OPEN.
+/// Triggers refuse overlapping years, any change to start or end, and any
+/// change to a CLOSED year other than reopening it.
+model FinancialYear {
+  id               String              @id @default(uuid())
+  start            DateTime            @unique @db.Date
+  end              DateTime            @unique @db.Date
+  status           FinancialYearStatus @default(OPEN)
+  closedAt         DateTime?
+  closedById       String?
+  /// The live closing journal (income and expenses into 3100). Null while open.
+  closingJournalId String?             @unique
+  /// The checklist as it stood at close, acknowledgements included.
+  checklist        Json?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  closedBy         User?                    @relation("FinancialYearCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  closingJournal   JournalEntry?            @relation("YearClosingJournal", fields: [closingJournalId], references: [id], onDelete: Restrict)
+  acknowledgements YearEndAcknowledgement[]
+
+  @@map("financial_years")
+}
+
+/// A checklist warning looked at and accepted, with a note. One per check per
+/// year; replaced, not added to, if it is acknowledged again. Frozen once the
+/// year is closed.
+model YearEndAcknowledgement {
+  id                 String   @id @default(uuid())
+  yearId             String
+  checkKey           String
+  note               String
+  /// What the check said when it was acknowledged.
+  detail             String
+  acknowledgedById   String?
+  acknowledgedByName String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  year           FinancialYear @relation(fields: [yearId], references: [id], onDelete: Restrict)
+  acknowledgedBy User?         @relation("YearEndAcknowledger", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+
+  @@unique([yearId, checkKey])
+  @@map("year_end_acknowledgements")
+}
+
+enum DepreciationMethod {
+  STRAIGHT_LINE
+  REDUCING_BALANCE
+}
+
+/// The fixed-asset register (9.2). Straight line needs a useful life, reducing
+/// balance a rate (CHECK). Deleting one is refused once a depreciation run has
+/// covered it: archive it instead.
+model FixedAsset {
+  id                    String             @id @default(uuid())
+  name                  String
+  /// Where the cost sits (1000 or another fixed-asset account).
+  assetAccountId        String
+  /// Where accumulated depreciation sits (1010 or similar).
+  depreciationAccountId String
+  cost                  Decimal            @db.Decimal(14, 2)
+  acquiredOn            DateTime           @db.Date
+  /// The approved bill line it was bought on, if any.
+  billLineId            String?            @unique
+  method                DepreciationMethod
+  usefulLifeMonths      Int?
+  ratePct               Decimal?           @db.Decimal(5, 2)
+  residual              Decimal            @default(0) @db.Decimal(14, 2)
+  disposedOn            DateTime?          @db.Date
+  disposalProceeds      Decimal?           @db.Decimal(14, 2)
+  disposalJournalId     String?            @unique
+  notes                 String?
+  isArchived            Boolean            @default(false)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  assetAccount        LedgerAccount @relation("FixedAssetAccount", fields: [assetAccountId], references: [id], onDelete: Restrict)
+  depreciationAccount LedgerAccount @relation("FixedAssetDepreciationAccount", fields: [depreciationAccountId], references: [id], onDelete: Restrict)
+  billLine            BillLine?     @relation(fields: [billLineId], references: [id], onDelete: Restrict)
+  disposalJournal     JournalEntry? @relation("FixedAssetDisposal", fields: [disposalJournalId], references: [id], onDelete: Restrict)
+
+  @@index([acquiredOn])
+  @@map("fixed_assets")
+}
+
+enum GrantReleaseBasis {
+  /// Matched to spend on the funding record's phase (FRS 105 accrual model).
+  COSTS
+  /// Straight line over the grant period.
+  TIME
+}
+
+/// How a grant held in 2500 deferred income is released to 4900 (9.2).
+model GrantReleaseSchedule {
+  id              String            @id @default(uuid())
+  fundingRecordId String            @unique
+  basis           GrantReleaseBasis
+  startsOn        DateTime          @db.Date
+  endsOn          DateTime          @db.Date
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  fundingRecord FundingRecord @relation(fields: [fundingRecordId], references: [id], onDelete: Restrict)
+
+  @@map("grant_release_schedules")
+}
+
+enum RdCostCategory {
+  STAFF
+  EPW
+  SUBCONTRACTOR
+  CONSUMABLES
+  SOFTWARE
+  DATA_CLOUD
+}
+
+/// An R&D cost tag on a posted journal line (Phase 9, R.1): a category and
+/// the share of the line that qualifies. A table of its own because posted
+/// lines are immutable. Editable until the line's year is closed (trigger).
+model RdCostTag {
+  journalLineId String         @id
+  category      RdCostCategory
+  /// Whole percent, 1-100.
+  percent       Int
+  /// The app project the R&D belongs to. No foreign key, like the tracking
+  /// dimensions on the line itself.
+  rdProjectId   String?
+  note          String?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  journalLine JournalLine @relation(fields: [journalLineId], references: [id], onDelete: Restrict)
+
+  @@index([rdProjectId])
+  @@map("rd_cost_tags")
 }

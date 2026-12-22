@@ -431,3 +431,9 @@ export const vatReturnFileSchema = z.object({
     box9: wholeNumber,
   }),
 });
+
+/** Accepting a year-end checklist warning (9.1). The check is re-run on the server. */
+export const yearEndAcknowledgeSchema = z.object({
+  checkKey: z.string().min(1).max(64),
+  note: z.string().trim().min(1, "Say why the warning is acceptable").max(2000),
+});
