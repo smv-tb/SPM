@@ -179,7 +179,8 @@ export function ReceiptsClient({ rows, filters, canEdit }: Props) {
             {rows.length === 0 ? (
               <EmptyState icon={CheckCircle2} title="No missing receipts" description="Nothing to chase for this period." />
             ) : (
-              <div className="overflow-x-auto">
+              // relative: contains the sr-only file inputs, which otherwise widen the whole page on phones.
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="border-b border-border">
                     <tr>

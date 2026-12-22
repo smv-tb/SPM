@@ -137,85 +137,88 @@ export function ProjectsManager({ projects, currentProjectId, defaultProjectId, 
               {canCreate ? "No projects yet." : "You haven't been added to any project yet. Ask an administrator to add you."}
             </p>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="border-b border-border">
-                <tr className="text-left text-xs font-medium text-muted-foreground">
-                  <th className="px-5 py-2">Project</th>
-                  <th className="px-3 py-2 whitespace-nowrap">Dates</th>
-                  <th className="px-3 py-2 whitespace-nowrap text-right">Milestones</th>
-                  <th className="px-3 py-2 whitespace-nowrap text-right">Tasks</th>
-                  <th className="px-3 py-2 whitespace-nowrap text-right">Funding</th>
-                  <th className="px-5 py-2 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {shown.map((p) => {
-                  const isDefault = p.id === defaultProjectId;
-                  return (
-                    <tr key={p.id} className={p.archivedAt ? "bg-muted/30 text-muted-foreground" : "hover:bg-muted/20"}>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-medium text-foreground">{p.name}</span>
-                          {p.id === currentProjectId && <Badge variant="info" size="sm">Open</Badge>}
-                          {isDefault && <Badge variant="neutral" size="sm">Default</Badge>}
-                          {p.archivedAt && <Badge variant="warning" size="sm">Archived {formatDate(p.archivedAt)}</Badge>}
-                        </div>
-                        {p.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{p.description}</p>}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap text-xs">
-                        {p.startDate ? formatDate(p.startDate) : "—"} → {p.endDate ? formatDate(p.endDate) : "—"}
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{p.counts.milestones}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{p.counts.tasks}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{p.counts.fundingRecords}</td>
-                      <td className="px-5 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          {!p.archivedAt && p.id !== currentProjectId && (
-                            <Button variant="ghost" size="sm" title="Open this project" disabled={!!busy}
-                              onClick={() => run(`open:${p.id}`, () => post("/api/account/current-project", { projectId: p.id }), "Could not open the project")}>
-                              <FolderOpen className="w-3.5 h-3.5" />
-                              <span className="sr-only">Open {p.name}</span>
-                            </Button>
-                          )}
-                          {!p.archivedAt && (
-                            <Button variant="ghost" size="sm" title={isDefault ? "Stop opening this by default" : "Open this by default"} disabled={!!busy}
-                              aria-pressed={isDefault}
-                              onClick={() => run(`default:${p.id}`, () => post("/api/account/default-project", { projectId: isDefault ? null : p.id }, "PUT"), "Could not change your default project")}>
-                              <Star className={`w-3.5 h-3.5 ${isDefault ? "fill-amber-400 text-amber-500" : ""}`} />
-                              <span className="sr-only">{isDefault ? "Unset default" : "Set as default"}</span>
-                            </Button>
-                          )}
-                          {canManageMembers && (
-                            <Button variant="ghost" size="sm" title="Who can open this project" disabled={!!busy}
-                              onClick={() => setMembersOf({ id: p.id, name: p.name })}>
-                              <Users className="w-3.5 h-3.5" />
-                              <span className="sr-only">Members of {p.name}</span>
-                            </Button>
-                          )}
-                          {canArchive && (
-                            <Button variant="ghost" size="sm" disabled={!!busy}
-                              title={p.archivedAt ? "Restore" : "Archive: keeps everything, makes it read-only"}
-                              onClick={async () => {
-                                if (!p.archivedAt && !(await confirmDialog({ message: `Archive "${p.name}"? It becomes read-only and leaves the project list and totals. You can restore it at any time.`, title: "Archive this project?", confirmLabel: "Archive project", destructive: false }))) return;
-                                void run(`archive:${p.id}`, () => post(`/api/project/${p.id}/archive`, { archived: !p.archivedAt }), "Could not change the project");
-                              }}>
-                              {busy === `archive:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : p.archivedAt ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
-                              <span className="sr-only">{p.archivedAt ? "Restore" : "Archive"} {p.name}</span>
-                            </Button>
-                          )}
-                          {canDelete && (
-                            <Button variant="ghost" size="sm" disabled={!!busy} title="Delete (only a project that never held money)" onClick={() => remove(p)}>
-                              {busy === `delete:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5 text-red-600" />}
-                              <span className="sr-only">Delete {p.name}</span>
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            // relative: contains the sr-only button names, which otherwise widen the whole page on phones.
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b border-border">
+                  <tr className="text-left text-xs font-medium text-muted-foreground">
+                    <th className="px-5 py-2">Project</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Dates</th>
+                    <th className="px-3 py-2 whitespace-nowrap text-right">Milestones</th>
+                    <th className="px-3 py-2 whitespace-nowrap text-right">Tasks</th>
+                    <th className="px-3 py-2 whitespace-nowrap text-right">Funding</th>
+                    <th className="px-5 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {shown.map((p) => {
+                    const isDefault = p.id === defaultProjectId;
+                    return (
+                      <tr key={p.id} className={p.archivedAt ? "bg-muted/30 text-muted-foreground" : "hover:bg-muted/20"}>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-medium text-foreground">{p.name}</span>
+                            {p.id === currentProjectId && <Badge variant="info" size="sm">Open</Badge>}
+                            {isDefault && <Badge variant="neutral" size="sm">Default</Badge>}
+                            {p.archivedAt && <Badge variant="warning" size="sm">Archived {formatDate(p.archivedAt)}</Badge>}
+                          </div>
+                          {p.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{p.description}</p>}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap text-xs">
+                          {p.startDate ? formatDate(p.startDate) : "—"} → {p.endDate ? formatDate(p.endDate) : "—"}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{p.counts.milestones}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{p.counts.tasks}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{p.counts.fundingRecords}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center justify-end gap-1">
+                            {!p.archivedAt && p.id !== currentProjectId && (
+                              <Button variant="ghost" size="sm" title="Open this project" disabled={!!busy}
+                                onClick={() => run(`open:${p.id}`, () => post("/api/account/current-project", { projectId: p.id }), "Could not open the project")}>
+                                <FolderOpen className="w-3.5 h-3.5" />
+                                <span className="sr-only">Open {p.name}</span>
+                              </Button>
+                            )}
+                            {!p.archivedAt && (
+                              <Button variant="ghost" size="sm" title={isDefault ? "Stop opening this by default" : "Open this by default"} disabled={!!busy}
+                                aria-pressed={isDefault}
+                                onClick={() => run(`default:${p.id}`, () => post("/api/account/default-project", { projectId: isDefault ? null : p.id }, "PUT"), "Could not change your default project")}>
+                                <Star className={`w-3.5 h-3.5 ${isDefault ? "fill-amber-400 text-amber-500" : ""}`} />
+                                <span className="sr-only">{isDefault ? "Unset default" : "Set as default"}</span>
+                              </Button>
+                            )}
+                            {canManageMembers && (
+                              <Button variant="ghost" size="sm" title="Who can open this project" disabled={!!busy}
+                                onClick={() => setMembersOf({ id: p.id, name: p.name })}>
+                                <Users className="w-3.5 h-3.5" />
+                                <span className="sr-only">Members of {p.name}</span>
+                              </Button>
+                            )}
+                            {canArchive && (
+                              <Button variant="ghost" size="sm" disabled={!!busy}
+                                title={p.archivedAt ? "Restore" : "Archive: keeps everything, makes it read-only"}
+                                onClick={async () => {
+                                  if (!p.archivedAt && !(await confirmDialog({ message: `Archive "${p.name}"? It becomes read-only and leaves the project list and totals. You can restore it at any time.`, title: "Archive this project?", confirmLabel: "Archive project", destructive: false }))) return;
+                                  void run(`archive:${p.id}`, () => post(`/api/project/${p.id}/archive`, { archived: !p.archivedAt }), "Could not change the project");
+                                }}>
+                                {busy === `archive:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : p.archivedAt ? <ArchiveRestore className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+                                <span className="sr-only">{p.archivedAt ? "Restore" : "Archive"} {p.name}</span>
+                              </Button>
+                            )}
+                            {canDelete && (
+                              <Button variant="ghost" size="sm" disabled={!!busy} title="Delete (only a project that never held money)" onClick={() => remove(p)}>
+                                {busy === `delete:${p.id}` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5 text-red-600" />}
+                                <span className="sr-only">Delete {p.name}</span>
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>
