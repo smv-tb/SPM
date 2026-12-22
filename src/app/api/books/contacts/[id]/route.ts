@@ -74,7 +74,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
         new AccountingError("CONTACT_EXISTS", "There is already a contact with that name", 409)
       );
     }
-    return booksError(error);
+    throw error;
   }
 });
 
@@ -114,6 +114,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
         )
       );
     }
-    return booksError(error);
+    throw error;
   }
 });

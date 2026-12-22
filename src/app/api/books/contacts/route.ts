@@ -85,6 +85,6 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return booksError(duplicateContact(data.name));
     }
-    return booksError(error);
+    throw error;
   }
 });

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { waiveReceipt, withdrawReceiptWaiver } from "@/lib/accounting/journal-receipts";
 import { MAX_WAIVER_REASON } from "@/lib/accounting/receipts";
 
@@ -19,14 +19,10 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   const { id } = await params;
   const validation = waiverSchema.safeParse(await req.json().catch(() => null));
   if (!validation.success) return invalidRequest(validation.error.flatten());
-  try {
-    const waiver = await prisma.$transaction(async (tx) =>
-      waiveReceipt(tx, id, validation.data.reason, guard.ctx.actor)
-    );
-    return NextResponse.json({ reason: waiver.reason, createdAt: waiver.createdAt.toISOString() });
-  } catch (error) {
-    return booksError(error);
-  }
+  const waiver = await prisma.$transaction(async (tx) =>
+    waiveReceipt(tx, id, validation.data.reason, guard.ctx.actor)
+  );
+  return NextResponse.json({ reason: waiver.reason, createdAt: waiver.createdAt.toISOString() });
 });
 
 /** Withdraws the mark: the journal goes back on the missing-receipts list. */
@@ -35,10 +31,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    await prisma.$transaction(async (tx) => withdrawReceiptWaiver(tx, id, guard.ctx.actor));
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  await prisma.$transaction(async (tx) => withdrawReceiptWaiver(tx, id, guard.ctx.actor));
+  return NextResponse.json({ ok: true });
 });

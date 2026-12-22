@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { stepUpGuard } from "@/lib/mfa/step-up";
 import { updateBankAccount } from "@/lib/accounting/statements";
 import { bankAccountUpdateSchema } from "@/schemas/books";
@@ -24,18 +24,14 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
     if (refusal) return refusal;
   }
 
-  try {
-    const account = await prisma.$transaction((tx) => updateBankAccount(tx, id, validation.data, guard.ctx.actor));
-    if (account.detailsChanged) {
-      alertInBackground({
-        event: "bank.details_changed",
-        summary: `The sort code or account number of bank account "${account.name}" was changed`,
-        actor: actorLabel(guard.ctx.actor),
-        ipAddress: guard.ctx.ipAddress,
-      });
-    }
-    return NextResponse.json({ id: account.id });
-  } catch (error) {
-    return booksError(error);
+  const account = await prisma.$transaction((tx) => updateBankAccount(tx, id, validation.data, guard.ctx.actor));
+  if (account.detailsChanged) {
+    alertInBackground({
+      event: "bank.details_changed",
+      summary: `The sort code or account number of bank account "${account.name}" was changed`,
+      actor: actorLabel(guard.ctx.actor),
+      ipAddress: guard.ctx.ipAddress,
+    });
   }
+  return NextResponse.json({ id: account.id });
 });

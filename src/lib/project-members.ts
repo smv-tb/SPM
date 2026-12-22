@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { AccountingError } from "@/lib/accounting/errors";
-import { MEMBER_ROLES, type MemberRole } from "@/lib/project-membership";
+import { type MemberRole } from "@/lib/project-membership";
 
 /**
  * Changing who may open a project (S2.7). Every change takes the caller's
@@ -36,10 +36,6 @@ export async function listMembers(db: Tx | Prisma.DefaultPrismaClient, projectId
     role: m.role,
     addedAt: m.createdAt.toISOString(),
   }));
-}
-
-export function isMemberRole(value: unknown): value is MemberRole {
-  return typeof value === "string" && (MEMBER_ROLES as readonly string[]).includes(value);
 }
 
 /** Adds the user to the project, or changes their role in it. Returns what was done. */

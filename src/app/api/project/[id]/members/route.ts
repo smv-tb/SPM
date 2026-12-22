@@ -8,7 +8,7 @@ import { hasPermission } from "@/lib/permissions";
 import { requireProjectAccess } from "@/lib/project-access";
 import { actorFromSession, requestIp } from "@/lib/audit";
 import { stepUpGuard } from "@/lib/mfa/step-up";
-import { booksError } from "@/lib/books-api";
+import {  } from "@/lib/books-api";
 import { listMembers, removeMember, setMember } from "@/lib/project-members";
 import { MEMBER_ROLES } from "@/lib/project-membership";
 
@@ -44,14 +44,10 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   if (!parsed.success) return NextResponse.json({ error: "Invalid request data", details: parsed.error.flatten() }, { status: 400 });
 
   const actor = actorFromSession(session);
-  try {
-    const outcome = await prisma.$transaction((tx) =>
-      setMember(tx, { projectId: id, ...parsed.data, actor, addedById: session.user!.id!, ipAddress: requestIp(req) })
-    );
-    return NextResponse.json({ outcome });
-  } catch (error) {
-    return booksError(error);
-  }
+  const outcome = await prisma.$transaction((tx) =>
+    setMember(tx, { projectId: id, ...parsed.data, actor, addedById: session.user!.id!, ipAddress: requestIp(req) })
+  );
+  return NextResponse.json({ outcome });
 });
 
 /**

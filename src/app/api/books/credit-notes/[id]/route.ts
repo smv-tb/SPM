@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { toInvoiceLines } from "@/lib/accounting/input";
 import {
@@ -35,27 +35,23 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
-  try {
-    const note = await prisma.$transaction(async (tx) =>
-      updateDraftCreditNote(
-        tx,
-        id,
-        {
-          contactId: data.contactId,
-          invoiceId: data.invoiceId ?? null,
-          issueDate: toLedgerDate(data.issueDate),
-          reference: data.reference,
-          notes: data.notes,
-          projectId: data.projectId,
-          lines: toInvoiceLines(data.lines),
-        },
-        guard.ctx.actor
-      )
-    );
-    return NextResponse.json(serializeCreditNote(note));
-  } catch (error) {
-    return booksError(error);
-  }
+  const note = await prisma.$transaction(async (tx) =>
+    updateDraftCreditNote(
+      tx,
+      id,
+      {
+        contactId: data.contactId,
+        invoiceId: data.invoiceId ?? null,
+        issueDate: toLedgerDate(data.issueDate),
+        reference: data.reference,
+        notes: data.notes,
+        projectId: data.projectId,
+        lines: toInvoiceLines(data.lines),
+      },
+      guard.ctx.actor
+    )
+  );
+  return NextResponse.json(serializeCreditNote(note));
 });
 
 export const DELETE = withErrorHandler(async (req: NextRequest, { params }: RouteContext) => {
@@ -63,10 +59,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    await prisma.$transaction(async (tx) => deleteDraftCreditNote(tx, id, guard.ctx.actor));
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  await prisma.$transaction(async (tx) => deleteDraftCreditNote(tx, id, guard.ctx.actor));
+  return NextResponse.json({ ok: true });
 });

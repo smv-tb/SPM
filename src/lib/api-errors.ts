@@ -4,6 +4,7 @@ import type { Session } from "next-auth";
 import { auth } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { logRequestError } from "@/lib/log";
+import { AccountingError } from "@/lib/accounting/errors";
 import { isProjectAccessError } from "@/lib/project-membership";
 import { isProjectArchivedError, PROJECT_ARCHIVED_MESSAGE } from "@/lib/project-scope";
 
@@ -28,6 +29,18 @@ export function apiError(
  */
 export function apiSuccess<T>(data: T, status: number = 200) {
   return NextResponse.json(data, { status });
+}
+
+/**
+ * A broken accounting rule as a response, keeping the per-line problems so a
+ * form can point at the offending row. `withErrorHandler` sends this for any
+ * `AccountingError` a handler throws, so routes need no try/catch for it.
+ */
+export function accountingErrorResponse(error: AccountingError): NextResponse {
+  return NextResponse.json(
+    { error: error.message, code: error.code, problems: error.problems },
+    { status: error.status }
+  );
 }
 
 /**
@@ -63,6 +76,10 @@ export function withErrorHandler(
       if (isProjectAccessError(error)) {
         // Expected outcome of a guard, not a failure: no error id, no log line.
         return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      if (error instanceof AccountingError) {
+        // A broken rule of the books: the caller's mistake, not ours. No log line.
+        return accountingErrorResponse(error);
       }
       logRequestError(errorId, req, error);
       if (isProjectArchivedError(error)) {

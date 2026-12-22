@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, requireBooks } from "@/lib/books-api";
+import { requireBooks } from "@/lib/books-api";
 import { reconcileView } from "@/lib/accounting/reconciliation";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -12,9 +12,5 @@ export const GET = withErrorHandler(async (req: NextRequest, { params }: RouteCo
   const guard = await requireBooks(req, "books:view");
   if (!guard.ok) return guard.response;
   const { id } = await params;
-  try {
-    return NextResponse.json(await reconcileView(prisma, id));
-  } catch (error) {
-    return booksError(error);
-  }
+  return NextResponse.json(await reconcileView(prisma, id));
 });

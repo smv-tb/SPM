@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { fromPence, sumPence, toPence, type Pence } from "@/lib/money";
+import { fromPence, toPence, type Pence } from "@/lib/money";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
 import {
@@ -535,8 +535,3 @@ export async function voidCreditNote(tx: Tx, id: string, reason: string, actor: 
 }
 
 export type CreditNoteWithLines = Prisma.CreditNoteGetPayload<{ include: typeof withLines }>;
-
-/** Total of a set of allocations, in pence. */
-export function allocationsTotal(allocations: { amount: Prisma.Decimal | string | number }[]): Pence {
-  return sumPence(allocations.map((a) => toPence(a.amount)));
-}

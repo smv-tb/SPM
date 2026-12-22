@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
-import { booksError, invalidRequest, requireBooks } from "@/lib/books-api";
+import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { anonymiseContact } from "@/lib/accounting/contact-privacy";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -23,12 +23,8 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
   const { id } = await params;
-  try {
-    await prisma.$transaction((tx) =>
-      anonymiseContact(tx, { contactId: id, reason: validation.data.reason, actor: guard.ctx.actor, ipAddress: guard.ctx.ipAddress })
-    );
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  await prisma.$transaction((tx) =>
+    anonymiseContact(tx, { contactId: id, reason: validation.data.reason, actor: guard.ctx.actor, ipAddress: guard.ctx.ipAddress })
+  );
+  return NextResponse.json({ ok: true });
 });

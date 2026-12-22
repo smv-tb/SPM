@@ -71,7 +71,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return booksError(new AccountingError("CODE_TAKEN", "That account code is already in use", 409));
     }
-    return booksError(error);
+    throw error;
   }
 });
 
@@ -80,37 +80,33 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
   if (!guard.ok) return guard.response;
 
   const { id } = await params;
-  try {
-    await prisma.$transaction(async (tx) => {
-      const existing = await tx.ledgerAccount.findUnique({ where: { id } });
-      if (!existing) throw new AccountingError("NOT_FOUND", "Account not found", 404);
-      if (existing.isSystem) {
-        throw new AccountingError("SYSTEM_ACCOUNT", `${existing.code} is a system account and cannot be deleted`, 409);
-      }
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.ledgerAccount.findUnique({ where: { id } });
+    if (!existing) throw new AccountingError("NOT_FOUND", "Account not found", 404);
+    if (existing.isSystem) {
+      throw new AccountingError("SYSTEM_ACCOUNT", `${existing.code} is a system account and cannot be deleted`, 409);
+    }
 
-      // An account that has been used is archived, never deleted — deleting it
-      // would orphan posted history.
-      const postings = await tx.journalLine.count({ where: { accountId: id } });
-      if (postings > 0) {
-        throw new AccountingError(
-          "ACCOUNT_IN_USE",
-          "This account has postings: archive it instead of deleting it",
-          409
-        );
-      }
+    // An account that has been used is archived, never deleted — deleting it
+    // would orphan posted history.
+    const postings = await tx.journalLine.count({ where: { accountId: id } });
+    if (postings > 0) {
+      throw new AccountingError(
+        "ACCOUNT_IN_USE",
+        "This account has postings: archive it instead of deleting it",
+        409
+      );
+    }
 
-      await tx.ledgerAccount.delete({ where: { id } });
-      await recordAudit(tx, {
-        actor: guard.ctx.actor,
-        action: "account.delete",
-        entityType: "LedgerAccount",
-        entityId: id,
-        before: existing,
-        ipAddress: guard.ctx.ipAddress,
-      });
+    await tx.ledgerAccount.delete({ where: { id } });
+    await recordAudit(tx, {
+      actor: guard.ctx.actor,
+      action: "account.delete",
+      entityType: "LedgerAccount",
+      entityId: id,
+      before: existing,
+      ipAddress: guard.ctx.ipAddress,
     });
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return booksError(error);
-  }
+  });
+  return NextResponse.json({ ok: true });
 });

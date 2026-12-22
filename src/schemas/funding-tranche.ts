@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-export const FundingTrancheStatusEnum = z.enum(["PENDING", "RECEIVED", "DELAYED"]);
 export const TrancheDirectionEnum = z.enum(["INCOMING", "OUTGOING"]);
 // What create and update may set. RECEIVED (and the receipt date) only comes
 // from the receive action, which refuses a tranche already received (F-11).

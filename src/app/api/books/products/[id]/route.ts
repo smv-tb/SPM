@@ -79,7 +79,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return booksError(new AccountingError("CODE_TAKEN", "That code is already in use", 409));
     }
-    return booksError(error);
+    throw error;
   }
 });
 
@@ -118,6 +118,6 @@ export const DELETE = withErrorHandler(async (req: NextRequest, { params }: Rout
         )
       );
     }
-    return booksError(error);
+    throw error;
   }
 });

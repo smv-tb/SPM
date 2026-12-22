@@ -1,18 +1,10 @@
 "use client";
 
-import { confirmDialog } from "@/components/ui/confirm-dialog";
-
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { FormLabel } from "@/components/ui/form-label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import { calendarDateKey } from "@/lib/accounting/dates";
@@ -27,7 +19,18 @@ import type { SerializedInvoice } from "@/lib/accounting/serialize";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { RecordPaymentDialog } from "@/components/books/PaymentDialogs";
 import { BANK_CHANGE_NOTICE_APPROVALS, type BankChangeNotice } from "@/lib/accounting/bank-details-change";
-import { LineVatNote, VatTotalRows } from "@/components/books/VatTotalRows";
+import { VatTotalRows } from "@/components/books/VatTotalRows";
+import {
+  DeleteDraftButton,
+  DetailField,
+  DetailsCard,
+  EditDraftFrame,
+  ErrorText,
+  PostedAs,
+  SalesLinesTable,
+  VoidDialog,
+  useDocumentAction,
+} from "@/components/books/DocumentDetail";
 
 interface Props {
   invoice: SerializedInvoice;
@@ -60,75 +63,49 @@ export function InvoiceDetailClient({
   showVatCodes,
   bankChangeNotice,
 }: Props) {
-  const router = useRouter();
+  const action = useDocumentAction();
+  const { busy, error, act, router } = action;
   const [editing, setEditing] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   const status = invoice.status as InvoiceStatus;
   const draft = isEditable(status);
   const live = status !== "DRAFT" && status !== "VOID";
   const settled = invoice.credited + invoice.paid;
 
-  async function act(path: string, body?: unknown) {
-    setBusy(true);
-    setError("");
-    const res = await clientFetch(path, {
-      method: "POST",
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      const payload = await res.json().catch(() => ({}));
-      setError(payload.error ?? `Request failed (${res.status})`);
-      return false;
-    }
-    router.refresh();
-    return true;
-  }
-
   if (editing) {
     return (
-      <>
-        <Topbar
-          title="Edit draft"
-          subtitle={invoice.billToName}
-          breadcrumbs={[
-            { label: "Books", href: "/books" },
-            { label: "Invoices", href: "/books/invoices" },
-            { label: "Draft", href: `/books/invoices/${invoice.id}` },
-          ]}
+      <EditDraftFrame
+        title="Edit draft"
+        subtitle={invoice.billToName}
+        breadcrumbs={[
+          { label: "Books", href: "/books" },
+          { label: "Invoices", href: "/books/invoices" },
+          { label: "Draft", href: `/books/invoices/${invoice.id}` },
+        ]}
+      >
+        <InvoiceForm
+          customers={customers}
+          products={products}
+          canApprove={canApprove}
+          showVatCodes={showVatCodes}
+          invoice={{
+            id: invoice.id,
+            contactId: invoice.contactId,
+            issueDate: invoice.issueDate,
+            paymentTermsDays: invoice.paymentTermsDays,
+            reference: invoice.reference,
+            notes: invoice.notes,
+            lines: invoice.lines ?? [],
+          }}
+          onSaved={() => {
+            setEditing(false);
+            router.refresh();
+          }}
+          onCancel={() => setEditing(false)}
         />
-        <main className="flex-1 overflow-auto p-6">
-          <Card>
-            <CardContent className="p-5">
-              <InvoiceForm
-                customers={customers}
-                products={products}
-                canApprove={canApprove}
-                showVatCodes={showVatCodes}
-                invoice={{
-                  id: invoice.id,
-                  contactId: invoice.contactId,
-                  issueDate: invoice.issueDate,
-                  paymentTermsDays: invoice.paymentTermsDays,
-                  reference: invoice.reference,
-                  notes: invoice.notes,
-                  lines: invoice.lines ?? [],
-                }}
-                onSaved={() => {
-                  setEditing(false);
-                  router.refresh();
-                }}
-                onCancel={() => setEditing(false)}
-              />
-            </CardContent>
-          </Card>
-        </main>
-      </>
+      </EditDraftFrame>
     );
   }
 
@@ -201,19 +178,11 @@ export function InvoiceDetailClient({
           </Badge>
           {invoice.isImported && <Badge variant="neutral">Imported</Badge>}
           {invoice.journalNumber !== null && (
-            <span className="text-sm text-muted-foreground">
-              Posted as{" "}
-              <Link
-                href={`/books/journals/${invoice.journalEntryId}`}
-                className="text-primary hover:underline"
-              >
-                journal #{invoice.journalNumber}
-              </Link>
-            </span>
+            <PostedAs journalEntryId={invoice.journalEntryId} journalNumber={invoice.journalNumber} />
           )}
         </div>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        <ErrorText error={error} />
 
         {draft && canApprove && bankChangeNotice && (
           <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
@@ -225,171 +194,90 @@ export function InvoiceDetailClient({
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <Card className="md:col-span-2">
-            <CardHeader>
-              <CardTitle>Lines</CardTitle>
-            </CardHeader>
-            <CardContent className="px-0 pb-0">
-              <table className="w-full text-sm">
-                <thead className="text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr className="border-b border-border">
-                    <th className="px-5 py-2 text-left font-semibold">Item</th>
-                    <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                    <th className="px-3 py-2 text-right font-semibold">Unit price</th>
-                    <th className="px-5 py-2 text-right font-semibold">Amount</th>
+          <SalesLinesTable
+            lines={invoice.lines ?? []}
+            footer={
+              <>
+                <VatTotalRows lines={invoice.lines ?? []} subtotal={invoice.subtotal} labelSpan={3} alwaysSubtotal />
+                <tr>
+                  <td className="px-5 py-3 font-semibold" colSpan={3}>
+                    Total
+                  </td>
+                  <td className="px-5 py-3 text-right font-semibold tabular-nums">
+                    {formatPence(invoice.total)}
+                  </td>
+                </tr>
+                {invoice.credits.map((credit) => (
+                  <tr key={credit.id ?? credit.creditNoteId}>
+                    <td className="px-5 py-2 text-muted-foreground" colSpan={3}>
+                      Less credit note{" "}
+                      <Link
+                        href={`/books/credit-notes/${credit.creditNoteId}`}
+                        className="text-primary hover:underline"
+                      >
+                        {credit.creditNoteNumber}
+                      </Link>
+                    </td>
+                    <td className="px-5 py-2 text-right tabular-nums">
+                      -{formatPence(credit.amount)}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {(invoice.lines ?? []).map((line) => (
-                    <tr key={line.id}>
-                      <td className="px-5 py-3">
-                        <span className="font-medium">
-                          {line.code ? `${line.code} ` : ""}
-                          {line.name}
-                        </span>
-                        {line.description && (
-                          <span className="block text-xs text-muted-foreground">
-                            {line.description}
-                          </span>
-                        )}
-                        <LineVatNote line={line} />
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{line.quantity}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {formatPence(line.unitPrice)}
-                        <span className="text-muted-foreground"> /{line.unit}</span>
-                      </td>
-                      <td className="px-5 py-3 text-right tabular-nums">{formatPence(line.amount)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="border-t border-border">
-                  <VatTotalRows lines={invoice.lines ?? []} subtotal={invoice.subtotal} labelSpan={3} alwaysSubtotal />
-                  <tr>
+                ))}
+                {invoice.payments.map((payment) => (
+                  <tr key={payment.id ?? payment.paymentId}>
+                    <td className="px-5 py-2 text-muted-foreground" colSpan={3}>
+                      Less{" "}
+                      <Link
+                        href={`/books/payments/${payment.paymentId}`}
+                        className="text-primary hover:underline"
+                      >
+                        payment received {payment.paymentDate ? formatDate(payment.paymentDate) : ""}
+                      </Link>
+                      {payment.reference && <span> ({payment.reference})</span>}
+                    </td>
+                    <td className="px-5 py-2 text-right tabular-nums">
+                      -{formatPence(payment.amount)}
+                    </td>
+                  </tr>
+                ))}
+                {live && settled > 0 && (
+                  <tr className="border-t border-border">
                     <td className="px-5 py-3 font-semibold" colSpan={3}>
-                      Total
+                      Amount due
                     </td>
                     <td className="px-5 py-3 text-right font-semibold tabular-nums">
-                      {formatPence(invoice.total)}
+                      {formatPence(invoice.amountDue)}
                     </td>
                   </tr>
-                  {invoice.credits.map((credit) => (
-                    <tr key={credit.id ?? credit.creditNoteId}>
-                      <td className="px-5 py-2 text-muted-foreground" colSpan={3}>
-                        Less credit note{" "}
-                        <Link
-                          href={`/books/credit-notes/${credit.creditNoteId}`}
-                          className="text-primary hover:underline"
-                        >
-                          {credit.creditNoteNumber}
-                        </Link>
-                      </td>
-                      <td className="px-5 py-2 text-right tabular-nums">
-                        -{formatPence(credit.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                  {invoice.payments.map((payment) => (
-                    <tr key={payment.id ?? payment.paymentId}>
-                      <td className="px-5 py-2 text-muted-foreground" colSpan={3}>
-                        Less{" "}
-                        <Link
-                          href={`/books/payments/${payment.paymentId}`}
-                          className="text-primary hover:underline"
-                        >
-                          payment received {payment.paymentDate ? formatDate(payment.paymentDate) : ""}
-                        </Link>
-                        {payment.reference && <span> ({payment.reference})</span>}
-                      </td>
-                      <td className="px-5 py-2 text-right tabular-nums">
-                        -{formatPence(payment.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                  {live && settled > 0 && (
-                    <tr className="border-t border-border">
-                      <td className="px-5 py-3 font-semibold" colSpan={3}>
-                        Amount due
-                      </td>
-                      <td className="px-5 py-3 text-right font-semibold tabular-nums">
-                        {formatPence(invoice.amountDue)}
-                      </td>
-                    </tr>
-                  )}
-                </tfoot>
-              </table>
-            </CardContent>
-          </Card>
+                )}
+              </>
+            }
+          />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Details</CardTitle>
-            </CardHeader>
-            <CardContent className="p-5 pt-0 space-y-3 text-sm">
-              <div>
-                <p className="text-xs uppercase tracking-wider text-muted-foreground">Billed to</p>
-                <p className="font-medium">{invoice.billToName}</p>
-                {invoice.billToAddress && (
-                  <p className="whitespace-pre-line text-muted-foreground">{invoice.billToAddress}</p>
-                )}
-                {invoice.taxId && (
-                  <p className="text-xs text-muted-foreground">Taxpayer ID {invoice.taxId}</p>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Issued</p>
-                  <p>{formatDate(invoice.issueDate)}</p>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Due</p>
-                  <p>{formatDate(invoice.dueDate)}</p>
-                </div>
-              </div>
-              <div>
-                <p className="text-xs uppercase tracking-wider text-muted-foreground">Terms</p>
-                <p>{describePaymentTerms(invoice.paymentTermsDays)}</p>
-              </div>
-              {invoice.sentAt && (
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Sent</p>
-                  <p>{formatDate(invoice.sentAt.slice(0, 10))}</p>
-                </div>
+          <DetailsCard>
+            <DetailField label="Billed to">
+              <p className="font-medium">{invoice.billToName}</p>
+              {invoice.billToAddress && (
+                <p className="whitespace-pre-line text-muted-foreground">{invoice.billToAddress}</p>
               )}
-              {invoice.reference && (
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Reference</p>
-                  <p>{invoice.reference}</p>
-                </div>
+              {invoice.taxId && (
+                <p className="text-xs text-muted-foreground">Taxpayer ID {invoice.taxId}</p>
               )}
-              {invoice.notes && (
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-muted-foreground">Notes</p>
-                  <p className="whitespace-pre-line">{invoice.notes}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            </DetailField>
+            <div className="grid grid-cols-2 gap-2">
+              <DetailField label="Issued" value={formatDate(invoice.issueDate)} />
+              <DetailField label="Due" value={formatDate(invoice.dueDate)} />
+            </div>
+            <DetailField label="Terms" value={describePaymentTerms(invoice.paymentTermsDays)} />
+            {invoice.sentAt && <DetailField label="Sent" value={formatDate(invoice.sentAt.slice(0, 10))} />}
+            {invoice.reference && <DetailField label="Reference" value={invoice.reference} />}
+            {invoice.notes && <DetailField label="Notes" value={invoice.notes} valueClassName="whitespace-pre-line" />}
+          </DetailsCard>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {draft && canEdit && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={async () => {
-                if (!await confirmDialog("Delete this draft?")) return;
-                setBusy(true);
-                const res = await clientFetch(`/api/books/invoices/${invoice.id}`, {
-                  method: "DELETE",
-                });
-                setBusy(false);
-                if (res.ok) router.push("/books/invoices");
-                else setError("Could not delete this draft");
-              }}
-            >
-              Delete draft
-            </Button>
+            <DeleteDraftButton action={action} url={`/api/books/invoices/${invoice.id}`} listHref="/books/invoices" />
           )}
           {/* A credited invoice is already partly reversed: voiding it too
               would credit the customer twice, so the credit goes first. */}
@@ -425,45 +313,19 @@ export function InvoiceDetailClient({
         />
       )}
 
-      <Dialog open={voiding} onOpenChange={setVoiding}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Void {invoice.number ?? "this draft"}?</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {invoice.journalNumber !== null
-                ? "The posted journal is reversed, not deleted, and the number stays used."
-                : "The draft is marked void and keeps no number."}
-            </p>
-            <div>
-              <FormLabel htmlFor="void-reason">Reason</FormLabel>
-              <Input
-                id="void-reason"
-                maxLength={300}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </div>
-            {error && <p className="text-sm text-red-600">{error}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setVoiding(false)} disabled={busy}>
-              Cancel
-            </Button>
-            <Button
-              disabled={busy || reason.trim().length === 0}
-              onClick={async () => {
-                if (await act(`/api/books/invoices/${invoice.id}/void`, { reason })) {
-                  setVoiding(false);
-                }
-              }}
-            >
-              Void invoice
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <VoidDialog
+        action={action}
+        open={voiding}
+        onOpenChange={setVoiding}
+        url={`/api/books/invoices/${invoice.id}/void`}
+        title={`Void ${invoice.number ?? "this draft"}?`}
+        explanation={
+          invoice.journalNumber !== null
+            ? "The posted journal is reversed, not deleted, and the number stays used."
+            : "The draft is marked void and keeps no number."
+        }
+        confirmLabel="Void invoice"
+      />
     </>
   );
 }
