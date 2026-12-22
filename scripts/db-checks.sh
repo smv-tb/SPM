@@ -39,6 +39,7 @@ sql payment-rules.sql
 sql statement-rules.sql
 sql share-register-rules.sql
 svc posting-service.ts
+svc currency-service.ts
 svc invoice-service.ts
 svc credit-note-service.ts
 svc payment-service.ts

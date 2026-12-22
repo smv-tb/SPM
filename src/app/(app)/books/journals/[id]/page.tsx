@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { toPence } from "@/lib/money";
+import { serializeLine } from "@/lib/accounting/serialize";
 import { ledgerDateKey } from "@/lib/accounting/dates";
 import { journalDocument, journalDocumentInclude, receiptMeta } from "@/lib/accounting/journal-receipts";
 import { lineNeedsReceipt, receiptRefusal } from "@/lib/accounting/receipts";
@@ -85,13 +86,9 @@ export default async function JournalPage({ params }: PageProps) {
     postedByName: entry.postedBy?.name ?? null,
     createdByName: entry.createdBy?.name ?? null,
     lines: entry.lines.map((line) => ({
-      id: line.id,
-      accountId: line.accountId,
+      ...serializeLine(line),
       accountCode: line.account.code,
       accountName: line.account.name,
-      description: line.description,
-      debit: toPence(line.debit),
-      credit: toPence(line.credit),
     })),
   };
 

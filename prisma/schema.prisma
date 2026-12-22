@@ -328,6 +328,14 @@ model JournalLine {
   credit      Decimal @default(0) @db.Decimal(14, 2)
   /// The VAT treatment, set by document postings (and free on manual journals); read by the VAT return.
   vatCode     String?
+  /// The currency the money moved in, when not sterling; null means sterling.
+  /// Debit and credit are always sterling, whatever this says. Set together
+  /// with the two below, or not at all (CHECK).
+  currency       String?
+  /// The amount in that currency, signed like debit − credit.
+  currencyAmount Decimal? @db.Decimal(14, 2)
+  /// Foreign units per £1, as used. The two amounts are the record; this explains them.
+  exchangeRate   Decimal? @db.Decimal(18, 6)
   /// Tracking dimensions. Deliberately no foreign keys: posted lines are
   /// immutable, so deleting a project/phase/milestone must not need to touch them.
   projectId   String?
@@ -347,6 +355,27 @@ model JournalLine {
   @@index([projectId])
   @@index([phaseId])
   @@map("journal_lines")
+}
+
+/// The rate last used for a currency on a day, offered (never applied silently)
+/// the next time one is needed. Journal lines keep their own copy, so changing
+/// a row here changes nothing already in the books.
+model ExchangeRate {
+  id          String   @id @default(uuid())
+  currency    String
+  date        DateTime @db.Date
+  /// Foreign units per £1.
+  rate        Decimal  @db.Decimal(18, 6)
+  /// Where the figure came from: a bank receipt, a published rate…
+  source      String
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([currency, date])
+  @@map("exchange_rates")
 }
 
 /// A receipt or other proof of expense for a journal that has no document of
@@ -1265,6 +1294,7 @@ model User {
   cashTransactions        CashTransaction[]        @relation("CashTransactionCreator")
   journalsCreated         JournalEntry[]           @relation("JournalCreator")
   journalsPosted          JournalEntry[]           @relation("JournalPoster")
+  exchangeRates           ExchangeRate[]
   invoicesCreated         Invoice[]                @relation("InvoiceCreator")
   invoicesApproved        Invoice[]                @relation("InvoiceApprover")
   creditNotesCreated      CreditNote[]             @relation("CreditNoteCreator")

@@ -15,6 +15,9 @@ const accounts: BooksAccount[] = [
   { id: "a-rent", code: "6100", name: "Rent and rates", type: "EXPENSE" },
 ];
 
+/** An existing line with no foreign amount. */
+const sterling = { currency: null, currencyAmount: null, exchangeRate: null };
+
 type FetchCall = { url: string; method: string; body: any };
 let calls: FetchCall[];
 let responses: { ok: boolean; status: number; body: unknown }[];
@@ -165,8 +168,8 @@ describe("JournalForm submission", () => {
         memo: "Grant receipt",
         reference: "REF-1",
         lines: [
-          { accountId: "a-bank", description: null, debit: 1000, credit: 0 },
-          { accountId: "a-grant", description: "First tranche", debit: 0, credit: 1000 },
+          { accountId: "a-bank", description: null, debit: 1000, credit: 0, ...sterling },
+          { accountId: "a-grant", description: "First tranche", debit: 0, credit: 1000, ...sterling },
         ],
       },
     });
@@ -192,8 +195,8 @@ describe("JournalForm submission", () => {
         memo: "Grant receipt",
         reference: null,
         lines: [
-          { accountId: "a-bank", description: null, debit: 1000, credit: 0 },
-          { accountId: "a-grant", description: null, debit: 0, credit: 1000 },
+          { accountId: "a-bank", description: null, debit: 1000, credit: 0, ...sterling },
+          { accountId: "a-grant", description: null, debit: 0, credit: 1000, ...sterling },
         ],
       },
     });
@@ -202,5 +205,56 @@ describe("JournalForm submission", () => {
     expect(await screen.findByText(/cannot be edited/)).toBeInTheDocument();
     expect(calls).toHaveLength(1);
     expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+describe("JournalForm foreign amounts", () => {
+  it("works out the sterling side and sends all three figures", async () => {
+    renderForm();
+    set("Description", "Hosting, paid in naira");
+    set("Account for line 1", "a-rent");
+    fireEvent.click(screen.getByLabelText("Foreign currency for line 1"));
+    set("Foreign amount for line 1", "1000000");
+    expect(field("Debit for line 1").value).toBe("");
+    set("Exchange rate for line 1", "2000");
+    expect(field("Debit for line 1").value).toBe("500.00");
+    set("Account for line 2", "a-bank");
+    set("Credit for line 2", "500.00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.lines).toEqual([
+      { accountId: "a-rent", description: null, debit: "500.00", credit: null, currency: "NGN", currencyAmount: "1000000", exchangeRate: "2000" },
+      { accountId: "a-bank", description: null, debit: null, credit: "500.00" },
+    ]);
+  });
+
+  it("moves to the credit side, and drops the rate when the currency changes", () => {
+    renderForm();
+    fireEvent.click(screen.getByLabelText("Foreign currency for line 1"));
+    set("Foreign amount for line 1", "127");
+    set("Exchange rate for line 1", "1.27");
+    set("Side for line 1", "credit");
+    expect(field("Debit for line 1").value).toBe("");
+    expect(field("Credit for line 1").value).toBe("100.00");
+    set("Currency for line 1", "EUR");
+    expect(field("Exchange rate for line 1").value).toBe("");
+    expect(field("Credit for line 1").value).toBe("");
+  });
+
+  it("keeps the foreign amount of a draft being edited", async () => {
+    renderForm({
+      entry: {
+        id: "j1", date: "2026-05-10", memo: "Draft", reference: null,
+        lines: [
+          { accountId: "a-bank", description: null, debit: 0, credit: 50000, currency: "NGN", currencyAmount: -100000000, exchangeRate: "2000" },
+          { accountId: "a-rent", description: null, debit: 50000, credit: 0, ...sterling },
+        ],
+      },
+    });
+    expect(field("Side for line 1").value).toBe("credit");
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.lines[0]).toMatchObject({ credit: "500.00", currency: "NGN", currencyAmount: "1000000.00", exchangeRate: "2000" });
   });
 });

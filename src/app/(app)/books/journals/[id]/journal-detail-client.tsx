@@ -16,6 +16,7 @@ import { JournalForm, type BooksAccount } from "@/components/books/JournalForm";
 import { ReceiptsPanel, type ReceiptRow } from "@/components/books/ReceiptsPanel";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
+import { formatMoney, formatRate, toRate } from "@/lib/currency";
 import { formatDate } from "@/lib/utils";
 import { calendarDateKey } from "@/lib/accounting/dates";
 import { Undo2 } from "lucide-react";
@@ -41,6 +42,9 @@ export interface JournalDetail {
     description: string | null;
     debit: number;
     credit: number;
+    currency: string | null;
+    currencyAmount: number | null;
+    exchangeRate: string | null;
   }[];
 }
 
@@ -178,7 +182,15 @@ export function JournalDetailClient({ entry, accounts, canPost, receipts, curren
                         {line.accountName}
                       </Link>
                     </td>
-                    <td className="px-3 py-3 text-muted-foreground">{line.description ?? "—"}</td>
+                    <td className="px-3 py-3 text-muted-foreground">
+                      {line.description ?? "—"}
+                      {line.currency && line.currencyAmount !== null && line.exchangeRate && (
+                        <span className="block text-xs tabular-nums">
+                          {formatMoney(Math.abs(line.currencyAmount), line.currency)} at{" "}
+                          {formatRate(toRate(line.exchangeRate), line.currency)}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-3 text-right tabular-nums">
                       {line.debit ? formatPence(line.debit) : ""}
                     </td>
@@ -250,7 +262,7 @@ export function JournalDetailClient({ entry, accounts, canPost, receipts, curren
       </main>
 
       <Dialog open={editing} onOpenChange={setEditing}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit draft</DialogTitle>
           </DialogHeader>

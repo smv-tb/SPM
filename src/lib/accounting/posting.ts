@@ -1,5 +1,6 @@
 import { Prisma, type JournalSourceType } from "@prisma/client";
 import { fromPence, toPence } from "@/lib/money";
+import { fromRate } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
@@ -10,6 +11,7 @@ import {
   type AccountRef,
   type JournalLineDraft,
 } from "./journal";
+import { readForeign, type ForeignColumns } from "./foreign";
 
 /**
  * The only code that writes the general ledger. Every function takes the
@@ -62,10 +64,13 @@ function lineRows(lines: JournalLineDraft[]) {
     phaseId: l.phaseId ?? null,
     milestoneId: l.milestoneId ?? null,
     vatCode: l.vatCode ?? null,
+    currency: l.foreign?.currency ?? null,
+    currencyAmount: l.foreign ? fromPence(l.foreign.amount) : null,
+    exchangeRate: l.foreign ? fromRate(l.foreign.rate) : null,
   }));
 }
 
-function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null }[]): JournalLineDraft[] {
+function toDrafts(lines: (ForeignColumns & { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null })[]): JournalLineDraft[] {
   return lines.map((l) => ({
     accountId: l.accountId,
     debit: toPence(l.debit),
@@ -76,6 +81,7 @@ function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Pri
     milestoneId: l.milestoneId,
     // A reversal carries the codes too, so a voided sale nets out on the return.
     vatCode: l.vatCode,
+    foreign: readForeign(l),
   }));
 }
 

@@ -129,3 +129,43 @@ describe("journalTotals / reverseLines", () => {
     expect([...net.values()]).toEqual([0, 0]);
   });
 });
+
+describe("foreign amounts", () => {
+  const rate = 2_000_000_000; // ₦2,000 per £1
+  const foreign = (amount: number, over = {}) => ({ currency: "NGN", amount, rate, ...over });
+  const check = (f: ReturnType<typeof foreign>, debit = 50000) =>
+    codes(
+      validateJournal(
+        { date, lines: [{ accountId: "bank", debit, credit: 0, foreign: f }, { accountId: "grant", debit: 0, credit: debit }] },
+        { lockDate: null, accounts, mode: "post" }
+      )
+    );
+
+  it("accepts an amount its rate explains, to within a penny", () => {
+    expect(check(foreign(100_000_000))).toEqual([]);
+    expect(check(foreign(100_000_000), 50001)).toEqual([]);
+    expect(check(foreign(100_000_000), 49999)).toEqual([]);
+  });
+
+  it("refuses one it does not, naming both figures", () => {
+    expect(check(foreign(100_000_000), 50002)).toEqual(["RATE_MISMATCH"]);
+    const [problem] = validateJournal(
+      { date, lines: [{ accountId: "bank", debit: 100_000_000, credit: 0, foreign: foreign(100_000_000) }] },
+      { lockDate: null, accounts, mode: "draft" }
+    );
+    expect(problem.message).toBe("₦1,000,000.00 at ₦2,000 per £1 is £500.00, not £1,000,000.00");
+    expect(problem.line).toBe(1);
+  });
+
+  it("refuses the wrong side, no amount, a bad rate and an unknown currency", () => {
+    expect(check(foreign(-100_000_000))).toEqual(["RATE_MISMATCH"]);
+    expect(check(foreign(0))).toEqual(["INVALID_AMOUNT"]);
+    expect(check(foreign(100_000_000, { rate: 0 }))).toEqual(["INVALID_RATE"]);
+    expect(check(foreign(100_000_000, { currency: "JPY" }))).toEqual(["UNSUPPORTED_CURRENCY"]);
+  });
+
+  it("reverses at the original rate", () => {
+    const [line] = reverseLines([{ accountId: "bank", debit: 50000, credit: 0, foreign: foreign(100_000_000) }]);
+    expect(line).toEqual({ accountId: "bank", debit: 0, credit: 50000, foreign: foreign(-100_000_000) });
+  });
+});

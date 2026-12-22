@@ -46,3 +46,22 @@ describe("toLineDrafts", () => {
     }
   });
 });
+
+describe("toLineDrafts with a foreign amount", () => {
+  const line = { accountId: "a", currency: "NGN" as const, currencyAmount: "1000000", exchangeRate: "2000" };
+
+  it("signs the amount by the side it is on", () => {
+    expect(toLineDrafts([{ ...line, debit: "500" }])[0].foreign).toEqual({ currency: "NGN", amount: 100_000_000, rate: 2_000_000_000 });
+    expect(toLineDrafts([{ ...line, credit: "500" }])[0].foreign?.amount).toBe(-100_000_000);
+  });
+
+  it("leaves a sterling line without one", () => {
+    expect(toLineDrafts([{ accountId: "a", debit: "5", currency: null, currencyAmount: "" }])[0]).not.toHaveProperty("foreign");
+  });
+
+  it("refuses part of one, a minus sign or an unreadable figure", () => {
+    for (const bad of [{ exchangeRate: null }, { currencyAmount: "" }, { currency: null }, { currencyAmount: "-5" }, { exchangeRate: "2,000" }]) {
+      expect(() => toLineDrafts([{ ...line, debit: "500", ...bad }]), JSON.stringify(bad)).toThrow(/invalid amounts/);
+    }
+  });
+});

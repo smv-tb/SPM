@@ -1,4 +1,5 @@
 import { formatPence, sumPence, type Pence } from "@/lib/money";
+import { formatMoney, formatRate, isForeignCurrency, toSterling, type RateMicros } from "@/lib/currency";
 import { isOnOrBeforeLockDate, ledgerDateKey } from "./dates";
 import { AccountingError, type JournalProblem } from "./errors";
 
@@ -7,6 +8,15 @@ import { AccountingError, type JournalProblem } from "./errors";
  * writing, and database triggers repeat the essential ones (balance,
  * immutability, lock date) as a backstop.
  */
+
+/** What a line was in the currency it moved in. Debit and credit stay sterling. */
+export interface ForeignAmount {
+  currency: string;
+  /** Integer minor units, signed like debit − credit. */
+  amount: number;
+  /** Foreign units per £1, in millionths. */
+  rate: RateMicros;
+}
 
 export interface JournalLineDraft {
   accountId: string;
@@ -18,6 +28,8 @@ export interface JournalLineDraft {
   milestoneId?: string | null;
   /** Set by document postings so the VAT return can read the ledger. */
   vatCode?: string | null;
+  /** Absent on an ordinary sterling line. */
+  foreign?: ForeignAmount | null;
 }
 
 export interface AccountRef {
@@ -77,6 +89,11 @@ export function validateJournal(
       problems.push({ code: "ZERO_LINE", message: "Line has no amount", line });
     }
 
+    if (l.foreign && amountsUsable) {
+      const problem = foreignProblem(l.foreign, l.debit - l.credit);
+      if (problem) problems.push({ ...problem, line });
+    }
+
     const account = ctx.accounts.get(l.accountId);
     if (!account) {
       problems.push({ code: "UNKNOWN_ACCOUNT", message: "Account does not exist", line });
@@ -103,6 +120,34 @@ export function validateJournal(
 }
 
 /**
+ * Whether a line's foreign amount explains its sterling one. A penny either
+ * way is allowed: converting several lines one by one can leave a journal a
+ * penny out, and someone has to be able to put that penny somewhere.
+ */
+function foreignProblem(foreign: ForeignAmount, sterling: Pence): Omit<JournalProblem, "line"> | null {
+  const { currency, amount, rate } = foreign;
+  if (!isForeignCurrency(currency)) {
+    return { code: "UNSUPPORTED_CURRENCY", message: `${currency} is not a currency the books can record` };
+  }
+  if (!Number.isSafeInteger(rate) || rate <= 0) {
+    return { code: "INVALID_RATE", message: "The exchange rate must be more than zero" };
+  }
+  if (!Number.isSafeInteger(amount) || amount === 0) {
+    return { code: "INVALID_AMOUNT", message: `Give the amount in ${currency}` };
+  }
+  const expected = toSterling(amount, rate);
+  if (Math.sign(amount) !== Math.sign(sterling) || Math.abs(expected - sterling) > 1) {
+    return {
+      code: "RATE_MISMATCH",
+      message:
+        `${formatMoney(Math.abs(amount), currency)} at ${formatRate(rate, currency)} is ` +
+        `${formatPence(Math.abs(expected))}, not ${formatPence(Math.abs(sterling))}`,
+    };
+  }
+  return null;
+}
+
+/**
  * The number a posting should take.
  *
  * Normally that is the counter, but it must never be a number that already
@@ -120,6 +165,12 @@ export function allocateJournalNumber(counter: number, highestExisting: number |
 }
 
 /** The mirror image of a journal: every debit becomes a credit and vice versa. */
-export function reverseLines<T extends Pick<JournalLineDraft, "debit" | "credit">>(lines: T[]): T[] {
-  return lines.map((l) => ({ ...l, debit: l.credit, credit: l.debit }));
+export function reverseLines<T extends Pick<JournalLineDraft, "debit" | "credit" | "foreign">>(lines: T[]): T[] {
+  return lines.map((l) => ({
+    ...l,
+    debit: l.credit,
+    credit: l.debit,
+    // At the original rate: a reversal undoes the entry, it is not a new exchange.
+    ...(l.foreign ? { foreign: { ...l.foreign, amount: 0 - l.foreign.amount } } : {}),
+  }));
 }

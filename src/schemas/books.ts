@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
+import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
 
 /**
  * Request shapes for the books API.
@@ -35,10 +36,19 @@ export const accountUpdateSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
+export const ForeignCurrencyEnum = z.enum(FOREIGN_CURRENCIES);
+
 export const journalLineSchema = z.object({
   accountId: z.string().uuid("Invalid account"),
+  /** Always sterling, on a foreign line too. */
   debit: amount.nullable().optional(),
   credit: amount.nullable().optional(),
+  /** What the line was in the currency it moved in: all three, or none. */
+  currency: ForeignCurrencyEnum.nullable().optional(),
+  /** Unsigned: the side comes from debit or credit. */
+  currencyAmount: amount.nullable().optional(),
+  /** Foreign units per £1. */
+  exchangeRate: amount.nullable().optional(),
   description: z.string().max(300).nullable().optional(),
   // Tracking dimensions are not UUID-validated: legacy phases and projects
   // carry slug-style ids from the ODS migration (same reasoning as funding).
@@ -55,6 +65,35 @@ export const journalSchema = z.object({
   /** Post immediately rather than leaving a draft. */
   post: z.boolean().default(false),
 });
+
+/**
+ * A company cost someone paid with their own money: owed back to them through
+ * the director's loan account. Sterling needs no rate; anything else needs the
+ * rate and where it came from.
+ */
+export const personalCostSchema = z
+  .object({
+    date: dateOnly,
+    accountId: z.string().uuid("Choose what the money was spent on"),
+    currency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).default(BASE_CURRENCY),
+    /** In `currency`, as written. */
+    amount,
+    exchangeRate: amount.nullable().optional(),
+    rateSource: z.string().trim().max(100).nullable().optional(),
+    description: z.string().trim().min(1, "Say what it was for").max(300),
+    reference: z.string().max(100).nullable().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.currency === BASE_CURRENCY) return;
+    if (v.exchangeRate == null || String(v.exchangeRate).trim() === "") {
+      ctx.addIssue({ code: "custom", path: ["exchangeRate"], message: "Give the exchange rate" });
+    }
+    if (!v.rateSource) {
+      ctx.addIssue({ code: "custom", path: ["rateSource"], message: "Say where the exchange rate came from" });
+    }
+  });
+
+export const exchangeRateQuerySchema = z.object({ currency: ForeignCurrencyEnum, date: dateOnly });
 
 export const journalReverseSchema = z.object({
   date: dateOnly,

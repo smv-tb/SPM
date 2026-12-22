@@ -1,5 +1,7 @@
 import { toPence, type Pence } from "@/lib/money";
+import { fromRate } from "@/lib/currency";
 import { ledgerDateKey } from "../dates";
+import { readForeign, type ForeignColumns } from "../foreign";
 import type { Money } from "./shared";
 
 export interface SerializedLine {
@@ -11,12 +13,18 @@ export interface SerializedLine {
   description: string | null;
   debit: Pence;
   credit: Pence;
+  /** Null on a sterling line; then so are the two below. */
+  currency: string | null;
+  /** Integer minor units of `currency`, signed like debit − credit. */
+  currencyAmount: number | null;
+  /** Foreign units per £1, as text so nothing is rounded. */
+  exchangeRate: string | null;
   projectId: string | null;
   phaseId: string | null;
   milestoneId: string | null;
 }
 
-interface LineRow {
+interface LineRow extends ForeignColumns {
   id: string;
   lineNumber: number;
   accountId: string;
@@ -30,6 +38,7 @@ interface LineRow {
 }
 
 export function serializeLine(line: LineRow): SerializedLine {
+  const foreign = readForeign(line);
   return {
     id: line.id,
     lineNumber: line.lineNumber,
@@ -39,6 +48,9 @@ export function serializeLine(line: LineRow): SerializedLine {
     description: line.description,
     debit: toPence(line.debit),
     credit: toPence(line.credit),
+    currency: foreign?.currency ?? null,
+    currencyAmount: foreign?.amount ?? null,
+    exchangeRate: foreign ? fromRate(foreign.rate) : null,
     projectId: line.projectId,
     phaseId: line.phaseId,
     milestoneId: line.milestoneId,
