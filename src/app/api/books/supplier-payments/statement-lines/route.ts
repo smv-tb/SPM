@@ -5,6 +5,7 @@ import { withErrorHandler } from "@/lib/api-errors";
 import { requireBooks } from "@/lib/books-api";
 import { ledgerDateKey } from "@/lib/accounting/dates";
 import { toPence } from "@/lib/money";
+import { BASE_CURRENCY } from "@/lib/currency";
 
 /**
  * Money-out statement lines not yet reconciled: what "Record payment" on a bill
@@ -15,7 +16,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   if (!guard.ok) return guard.response;
 
   const lines = await prisma.statementLine.findMany({
-    where: { reconciledAt: null, amount: { lt: 0 }, bankAccount: { isArchived: false } },
+    where: { reconciledAt: null, amount: { lt: 0 }, bankAccount: { isArchived: false, currency: BASE_CURRENCY } },
     orderBy: [{ date: "desc" }, { sequence: "desc" }],
     take: 200,
     select: {

@@ -159,6 +159,7 @@ export async function loadYearEndFacts(
     .map(({ b, r }) => ({
       id: b.id,
       name: b.name,
+      currency: r.currency,
       status: r.status,
       difference: r.difference,
       notInBooks: r.notInBooks.length,

@@ -1,3 +1,4 @@
+import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
 import { formatPence, sumPence, type Pence } from "@/lib/money";
 
 /**
@@ -48,6 +49,8 @@ export interface YearEndCheck {
 export interface BankAccountFact {
   id: string;
   name: string;
+  /** What `difference` is in; omitted means sterling. */
+  currency?: string;
   /** From the reconciliation report as at year end. */
   status: "AGREES" | "ITEMS_TO_POST" | "DIFFERENCE" | "NO_BALANCE";
   difference: Pence | null;
@@ -125,7 +128,7 @@ export function yearEndChecks(f: YearEndFacts): YearEndCheck[] {
       case "ITEMS_TO_POST":
         return `${plural(b.notInBooks, "statement line")} not in the books`;
       default:
-        return `differs from the statement by ${formatPence(b.difference ?? 0)}`;
+        return `differs from the statement by ${formatMoney(b.difference ?? 0, b.currency ?? BASE_CURRENCY)}`;
     }
   };
   add({

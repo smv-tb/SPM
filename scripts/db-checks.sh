@@ -46,6 +46,7 @@ svc payment-service.ts
 svc statement-service.ts
 svc share-register-service.ts
 svc reconciliation-service.ts
+svc foreign-bank-service.ts
 svc hermes-journals.ts
 svc bill-service.ts
 svc supplier-payment-service.ts

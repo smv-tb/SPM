@@ -1,11 +1,15 @@
 import { Prisma } from "@prisma/client";
-import { formatPence, fromPence, sumPence, toPence, type Pence } from "@/lib/money";
+import { MoneyError, fromPence, sumPence, toPence, type Pence } from "@/lib/money";
+import { BASE_CURRENCY, formatMoney, rateBetween, toSterling, type RateMicros } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
 import { isOnOrBeforeLockDate, ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
+import { offeredRates, rememberRate, type RateOffer } from "./exchange-rates";
+import { amountIn } from "./foreign";
 import { userId } from "./invoices";
 import { recordReceipt } from "./payments";
+import type { ForeignAmount } from "./journal";
 import { COMPANY_SETTINGS_ID, postNewJournal } from "./posting";
 import {
   suggestMatches,
@@ -32,6 +36,14 @@ import { recordSupplierPayment, settledByBill } from "./supplier-payments";
  * open invoice (or money out to an open bill) records the payment first, and
  * "create" posts the journal the line needs, so those go through the posting
  * and payment services in the same transaction.
+ *
+ * An account kept in another currency is matched in that currency: its
+ * statement line is compared with the foreign amount on the ledger line, never
+ * the sterling. Three things follow. Posting a line needs an exchange rate,
+ * which a person gives, so nothing is posted automatically. Invoices and bills
+ * are not offered, being in sterling. And money moved to or from a sterling
+ * account is a transfer (`reconcileTransfer`), whose two real amounts give the
+ * rate.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -46,6 +58,7 @@ type Reader = Pick<
   | "paymentAllocation"
   | "bill"
   | "billPaymentAllocation"
+  | "exchangeRate"
 >;
 
 async function loadAccount(db: Pick<Tx, "bankAccount">, bankAccountId: string) {
@@ -58,15 +71,30 @@ async function loadAccount(db: Pick<Tx, "bankAccount">, bankAccountId: string) {
 }
 
 /**
+ * Our own accounts that a line on one kept in `currency` cannot simply be
+ * posted to, because the money changed currency on the way: that is a transfer.
+ */
+export const acrossCurrencies = (currency: string) =>
+  ({
+    bankAccount: currency === BASE_CURRENCY ? { currency: { not: BASE_CURRENCY } } : { isNot: null },
+  }) satisfies Prisma.LedgerAccountWhereInput;
+
+/**
  * Posted lines on the bank's ledger account not yet matched to the statement.
  * A journal and its reversal cancel out (a voided payment), so neither is
- * offered: the bank never saw that money move.
+ * offered: the bank never saw that money move. Nor is a revaluation of a
+ * foreign account, which changes its sterling value and moves nothing.
  */
-export async function unreconciledBookLines(db: Pick<Tx, "journalLine">, ledgerAccountId: string) {
+export async function unreconciledBookLines(
+  db: Pick<Tx, "journalLine">,
+  ledgerAccountId: string,
+  currency: string = BASE_CURRENCY
+) {
   return db.journalLine.findMany({
     where: {
       accountId: ledgerAccountId,
       reconciled: null,
+      ...(currency === BASE_CURRENCY ? {} : { currencyAmount: { not: 0 } }),
       entry: { status: "POSTED", reversesId: null, reversedBy: null },
     },
     include: { entry: { select: { id: true, number: true, date: true, memo: true, reference: true } } },
@@ -86,7 +114,8 @@ const LEARN_FROM_LINES = 2000;
  */
 export async function loadLearning(
   db: Pick<Tx, "statementLine" | "ledgerAccount">,
-  ledgerAccountId: string
+  ledgerAccountId: string,
+  currency: string = BASE_CURRENCY
 ): Promise<Learning> {
   const [history, accounts] = await Promise.all([
     db.statementLine.findMany({
@@ -120,12 +149,14 @@ export async function loadLearning(
       },
     }),
     // Where createAndReconcile will post: live, not this bank, not the
-    // control accounts that go through invoices and bills.
+    // control accounts that go through invoices and bills, and not an account
+    // in another currency, which needs a transfer with both amounts.
     db.ledgerAccount.findMany({
       where: {
         isArchived: false,
         id: { not: ledgerAccountId },
         code: { notIn: [SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS, SYSTEM_ACCOUNT_CODES.TRADE_CREDITORS] },
+        NOT: acrossCurrencies(currency),
       },
       select: { id: true, code: true, name: true },
     }),
@@ -151,7 +182,21 @@ export async function loadLearning(
   return { past, accounts: accounts.map((a) => ({ id: a.id, label: `${a.code} ${a.name}` })) };
 }
 
+/** One of our accounts in the other currency, and what on its statement could be the other half of a transfer. */
+export interface TransferAccount {
+  bankAccountId: string;
+  name: string;
+  currency: string;
+  /** Unreconciled, newest first. */
+  lines: { id: string; date: string; amount: Pence; description: string }[];
+}
+
 export interface ReconcileView {
+  /** What every amount below is in, but for `transferAccounts`, which say their own. */
+  currency: string;
+  /** On a foreign account, the rates used before, newest first, to offer when posting. */
+  rates: RateOffer[];
+  transferAccounts: TransferAccount[];
   lines: (StatementLineIn & { type: string | null; balance: Pence | null })[];
   suggestions: Suggestion[];
   /** Invoices still owed, so money in can be tagged to them by hand. Oldest first. */
@@ -165,25 +210,40 @@ export interface ReconcileView {
 /** Everything the reconcile screen needs: lines, suggestions and loose book entries. */
 export async function reconcileView(db: Reader, bankAccountId: string): Promise<ReconcileView> {
   const account = await loadAccount(db, bankAccountId);
-  const [statement, book, invoices, bills, learning] = await Promise.all([
+  const { currency } = account;
+  const foreign = currency !== BASE_CURRENCY;
+  const [statement, book, invoices, bills, learning, rates, transferAccounts] = await Promise.all([
     db.statementLine.findMany({
       where: { bankAccountId, reconciledAt: null },
       orderBy: [{ date: "asc" }, { sequence: "asc" }],
     }),
-    unreconciledBookLines(db, account.ledgerAccountId),
+    unreconciledBookLines(db, account.ledgerAccountId, currency),
     // Customers pay into a bank account: money in on a card is a refund or a
     // repayment, never an invoice being settled, so none are offered there.
-    account.kind === "CREDIT_CARD"
+    // Nor on a foreign account: what is owed is in pounds, the line is not.
+    account.kind === "CREDIT_CARD" || foreign
       ? []
       : db.invoice.findMany({
           where: { status: { in: ["APPROVED", "SENT", "PART_PAID"] }, number: { not: null } },
           include: { contact: { select: { name: true } } },
         }),
-    db.bill.findMany({
-      where: { status: { in: ["APPROVED", "PART_PAID"] } },
-      include: { contact: { select: { name: true } } },
-    }),
-    loadLearning(db, account.ledgerAccountId),
+    foreign
+      ? []
+      : db.bill.findMany({
+          where: { status: { in: ["APPROVED", "PART_PAID"] } },
+          include: { contact: { select: { name: true } } },
+        }),
+    loadLearning(db, account.ledgerAccountId, currency),
+    foreign ? offeredRates(db, currency) : [],
+    account.kind === "CREDIT_CARD"
+      ? []
+      : db.bankAccount.findMany({
+          where: { isArchived: false, kind: "BANK", currency: foreign ? BASE_CURRENCY : { not: BASE_CURRENCY } },
+          orderBy: { name: "asc" },
+          include: {
+            lines: { where: { reconciledAt: null }, orderBy: [{ date: "desc" }, { sequence: "desc" }], take: 200 },
+          },
+        }),
   ]);
   const settled = (await settledByInvoice(db, invoices.map((i) => i.id))).settled;
   const paidBills = await settledByBill(db, bills.map((b) => b.id));
@@ -199,7 +259,7 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
   const books: BookLineIn[] = book.map((l) => ({
     journalLineId: l.id,
     date: ledgerDateKey(l.entry.date),
-    amount: toPence(l.debit) - toPence(l.credit),
+    amount: amountIn(l, currency),
     text: [l.entry.memo, l.entry.reference, l.description].filter(Boolean).join(" "),
     label: l.entry.memo,
   }));
@@ -225,9 +285,27 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
     .filter((b) => b.amountDue > 0)
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.contactName.localeCompare(b.contactName));
 
+  const suggestions = suggestMatches(lines, books, open, owed, learning).map((s) =>
+    // Posting needs a rate, and the rate is a person's to give: a habit fills
+    // in the account on a foreign line but is never applied on its own.
+    foreign && s.auto?.kind === "CREATE" ? { ...s, auto: null } : s
+  );
   return {
+    currency,
+    rates,
+    transferAccounts: transferAccounts.map((a) => ({
+      bankAccountId: a.id,
+      name: a.name,
+      currency: a.currency,
+      lines: a.lines.map((l) => ({
+        id: l.id,
+        date: ledgerDateKey(l.date),
+        amount: toPence(l.amount),
+        description: l.description,
+      })),
+    })),
     lines,
-    suggestions: suggestMatches(lines, books, open, owed, learning),
+    suggestions,
     openInvoices: open
       .map((i) => ({ ...i }))
       .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.number.localeCompare(b.number)),
@@ -237,7 +315,7 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
       entryId: l.entry.id,
       journalNumber: l.entry.number,
       date: ledgerDateKey(l.entry.date),
-      amount: toPence(l.debit) - toPence(l.credit),
+      amount: amountIn(l, currency),
       label: l.entry.memo,
     })),
   };
@@ -249,8 +327,8 @@ async function lockAccount(tx: Tx, bankAccountId: string): Promise<void> {
 
 /**
  * Matches statement lines to book entries. Both sides must belong to this
- * account, be unreconciled, and come to the same amount to the penny — the
- * database checks the last part again at commit.
+ * account, be unreconciled, and come to the same amount to the penny, in the
+ * account's own currency — the database checks the last part again at commit.
  */
 export async function reconcile(
   tx: Tx,
@@ -287,11 +365,15 @@ export async function reconcile(
   }
 
   const bankSide = sumPence(statement.map((l) => toPence(l.amount)));
-  const bookSide = sumPence(book.map((l) => toPence(l.debit) - toPence(l.credit)));
+  const amounts = book.map((l) => amountIn(l, account.currency));
+  if (account.currency !== BASE_CURRENCY && amounts.includes(0)) {
+    throw new AccountingError("NO_MONEY_MOVED", "A revaluation moves no money, so it is on no statement", 422);
+  }
+  const bookSide = sumPence(amounts);
   if (bankSide !== bookSide) {
     throw new AccountingError(
       "NOT_BALANCED",
-      `The statement says ${formatPence(bankSide)} and the books ${formatPence(bookSide)}: they must agree to be matched`,
+      `The statement says ${formatMoney(bankSide, account.currency)} and the books ${formatMoney(bookSide, account.currency)}: they must agree to be matched`,
       422
     );
   }
@@ -317,6 +399,7 @@ export async function reconcile(
       statementLineIds: statement.map((l) => l.id),
       journalLineIds: book.map((l) => l.id),
       amount: fromPence(bankSide),
+      currency: account.currency,
     },
   });
   return reconciliation;
@@ -514,12 +597,51 @@ export async function reconcileWithSupplierPayment(
 }
 
 /**
+ * The source id for a journal made from statement lines. One live journal per
+ * line: an earlier one blocks a second, or the money would be booked twice —
+ * unless it has been reversed, when the line is open again and needs a fresh one.
+ */
+async function statementSourceId(tx: Tx, lineIds: string[]): Promise<string> {
+  const earlier = await tx.journalEntry.findMany({
+    where: {
+      sourceType: "SYSTEM",
+      sourceId: { startsWith: "statement:" },
+      // A transfer names both its lines, so look for each anywhere in it.
+      OR: lineIds.map((id) => ({ sourceId: { contains: id } })),
+    },
+    select: { reversedBy: { select: { id: true } } },
+  });
+  if (earlier.some((e) => !e.reversedBy)) throw alreadyPosted();
+  const base = `statement:${lineIds.join("+")}`;
+  return earlier.length === 0 ? base : `${base}:${earlier.length}`;
+}
+
+const alreadyPosted = () =>
+  new AccountingError(
+    "ALREADY_POSTED",
+    "A journal was already posted for this line (it was unmatched later): match that journal instead",
+    409
+  );
+
+async function postFromStatement(tx: Tx, input: Parameters<typeof postNewJournal>[1], actor: AuditActor) {
+  try {
+    return await postNewJournal(tx, input, actor);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw alreadyPosted();
+    throw error;
+  }
+}
+
+/**
  * A statement line with nothing in the books yet — bank charges, a card
  * purchase, HMRC: posts it to the chosen account on the statement date and
  * reconciles it. Money out debits the account, money in credits it. Trade
  * debtors and trade creditors are refused (use an invoice or a bill and its
  * payment, so the customer's or supplier's account stays right), and so is
  * the bank's own account.
+ *
+ * On a foreign account the line is converted at `exchangeRate`, which must be
+ * given, and both sides keep the foreign amount beside the sterling.
  */
 export async function createAndReconcile(
   tx: Tx,
@@ -528,17 +650,21 @@ export async function createAndReconcile(
     statementLineId: string;
     accountId: string;
     memo?: string | null;
+    /** Foreign units per £1, and where it came from. Only for a foreign account, which cannot do without. */
+    exchangeRate?: RateMicros | null;
+    rateSource?: string | null;
     method?: "MANUAL" | "AUTO";
   },
   actor: AuditActor
 ) {
   await lockAccount(tx, input.bankAccountId);
   const account = await loadAccount(tx, input.bankAccountId);
-  const line = await tx.statementLine.findUnique({ where: { id: input.statementLineId } });
-  if (!line || line.bankAccountId !== account.id) throw new AccountingError("NOT_FOUND", "Statement line not found", 404);
-  if (line.reconciledAt) throw new AccountingError("ALREADY_RECONCILED", "That line is already reconciled", 409);
+  const line = await openLine(tx, account.id, input.statementLineId);
 
-  const target = await tx.ledgerAccount.findUnique({ where: { id: input.accountId } });
+  const target = await tx.ledgerAccount.findUnique({
+    where: { id: input.accountId },
+    include: { bankAccount: { select: { currency: true } } },
+  });
   if (!target || target.isArchived) throw new AccountingError("UNKNOWN_ACCOUNT", "Choose a live account", 422);
   if (target.id === account.ledgerAccountId) {
     throw new AccountingError("SAME_ACCOUNT", "A line cannot be posted to its own bank account", 422);
@@ -558,57 +684,63 @@ export async function createAndReconcile(
     );
   }
 
-  // A journal made earlier for this line blocks a second one — unless it has
-  // been reversed, when the line is open again and needs a fresh journal.
-  const base = `statement:${line.id}`;
-  const earlier = await tx.journalEntry.findMany({
-    where: { sourceType: "SYSTEM", OR: [{ sourceId: base }, { sourceId: { startsWith: `${base}:` } }] },
-    select: { reversedBy: { select: { id: true } } },
-  });
-  if (earlier.some((e) => !e.reversedBy)) {
+  if (target.bankAccount && (account.currency !== BASE_CURRENCY || target.bankAccount.currency !== BASE_CURRENCY)) {
     throw new AccountingError(
-      "ALREADY_POSTED",
-      "A journal was already posted for this line (it was unmatched later): match that journal instead",
-      409
+      "USE_TRANSFER",
+      `${target.code} ${target.name} is another of your accounts, in a different currency: record this as a transfer, with the amount on each side`,
+      422
     );
   }
-  const sourceId = earlier.length === 0 ? base : `${base}:${earlier.length}`;
 
   const amount = toPence(line.amount);
   const size = Math.abs(amount);
-  let journal;
-  try {
-    journal = await postNewJournal(
+  let sterling: Pence = size;
+  let foreign: ForeignAmount | null = null;
+  if (account.currency !== BASE_CURRENCY) {
+    if (!input.exchangeRate) {
+      throw new AccountingError("RATE_NEEDED", `Give the exchange rate: how many ${account.currency} to £1`, 422);
+    }
+    if (!input.rateSource?.trim()) {
+      throw new AccountingError("RATE_NEEDED", "Say where the exchange rate came from", 422);
+    }
+    sterling = toSterling(size, input.exchangeRate);
+    if (sterling === 0) {
+      throw new AccountingError("INVALID_AMOUNT", "At that rate this comes to less than a penny: check the rate", 422);
+    }
+    foreign = { currency: account.currency, amount: size, rate: input.exchangeRate };
+  } else if (input.exchangeRate) {
+    throw new AccountingError("NOT_FOREIGN", `${account.name} is in sterling, so there is no exchange rate to give`, 422);
+  }
+
+  const debited = amount < 0 ? target.id : account.ledgerAccountId;
+  const credited = amount < 0 ? account.ledgerAccountId : target.id;
+  const journal = await postFromStatement(
+    tx,
+    {
+      date: line.date,
+      memo: (input.memo?.trim() || line.description).slice(0, 300),
+      reference: line.type,
+      sourceType: "SYSTEM",
+      sourceId: await statementSourceId(tx, [line.id]),
+      lines: [
+        { accountId: debited, debit: sterling, credit: 0, description: line.description, foreign },
+        {
+          accountId: credited,
+          debit: 0,
+          credit: sterling,
+          description: line.description,
+          foreign: foreign && { ...foreign, amount: -foreign.amount },
+        },
+      ],
+    },
+    actor
+  );
+  if (foreign) {
+    await rememberRate(
       tx,
-      {
-        date: line.date,
-        memo: (input.memo?.trim() || line.description).slice(0, 300),
-        reference: line.type,
-        sourceType: "SYSTEM",
-        // One live journal per statement line: creating twice would book the money twice.
-        sourceId,
-        lines:
-          amount < 0
-            ? [
-                { accountId: target.id, debit: size, credit: 0, description: line.description },
-                { accountId: account.ledgerAccountId, debit: 0, credit: size, description: line.description },
-              ]
-            : [
-                { accountId: account.ledgerAccountId, debit: size, credit: 0, description: line.description },
-                { accountId: target.id, debit: 0, credit: size, description: line.description },
-              ],
-      },
+      { currency: foreign.currency, date: line.date, rate: foreign.rate, source: input.rateSource!.trim().slice(0, 100) },
       actor
     );
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new AccountingError(
-        "ALREADY_POSTED",
-        "A journal was already posted for this line (it was unmatched later): match that journal instead",
-        409
-      );
-    }
-    throw error;
   }
 
   const bankLine = await tx.journalLine.findFirstOrThrow({
@@ -620,6 +752,124 @@ export async function createAndReconcile(
     actor
   );
   return { reconciliation, journalEntryId: journal.id };
+}
+
+async function openLine(tx: Tx, bankAccountId: string, id: string) {
+  const line = await tx.statementLine.findUnique({ where: { id } });
+  if (!line || line.bankAccountId !== bankAccountId) throw new AccountingError("NOT_FOUND", "Statement line not found", 404);
+  if (line.reconciledAt) throw new AccountingError("ALREADY_RECONCILED", "That line is already reconciled", 409);
+  return line;
+}
+
+/**
+ * Money moved between a sterling account and one in another currency, starting
+ * from its line on either statement. One journal, holding what really left one
+ * account and what really reached the other; the rate is worked out from the
+ * two, never typed.
+ *
+ * The other side is its own statement line, matched at the same time, or — when
+ * that statement has not been imported yet — the amount, which the line will
+ * match when it is.
+ */
+export async function reconcileTransfer(
+  tx: Tx,
+  input: {
+    bankAccountId: string;
+    statementLineId: string;
+    otherBankAccountId: string;
+    otherStatementLineId?: string | null;
+    /** In the other account's currency, without a sign. */
+    otherAmount?: Pence | null;
+    memo?: string | null;
+  },
+  actor: AuditActor
+) {
+  if (input.bankAccountId === input.otherBankAccountId) {
+    throw new AccountingError("SAME_ACCOUNT", "A transfer is between two accounts", 422);
+  }
+  if (input.otherAmount != null && input.otherAmount <= 0) {
+    throw new AccountingError("INVALID_AMOUNT", "The amount on the other side must be more than zero", 422);
+  }
+  if (Boolean(input.otherStatementLineId) === (input.otherAmount != null)) {
+    throw new AccountingError("NOTHING_TO_MATCH", "Choose the line on the other statement, or give its amount", 422);
+  }
+  // Always in the same order, so two transfers started from opposite ends queue.
+  for (const id of [input.bankAccountId, input.otherBankAccountId].sort()) await lockAccount(tx, id);
+  const account = await loadAccount(tx, input.bankAccountId);
+  const other = await loadAccount(tx, input.otherBankAccountId);
+  if (account.kind !== "BANK" || other.kind !== "BANK") {
+    throw new AccountingError("NOT_A_BANK_ACCOUNT", "A transfer is between two bank accounts", 422);
+  }
+  if (other.isArchived) throw new AccountingError("ARCHIVED", `${other.name} is archived`, 409);
+  if ((account.currency === BASE_CURRENCY) === (other.currency === BASE_CURRENCY)) {
+    throw new AccountingError(
+      "NOT_A_CURRENCY_TRANSFER",
+      account.currency === BASE_CURRENCY
+        ? "Both accounts are in sterling: post the line to the other bank's account instead"
+        : "One side of a transfer has to be in sterling",
+      422
+    );
+  }
+
+  const line = await openLine(tx, account.id, input.statementLineId);
+  const otherLine = input.otherStatementLineId ? await openLine(tx, other.id, input.otherStatementLineId) : null;
+  const amount = toPence(line.amount);
+  const otherAmount = otherLine ? toPence(otherLine.amount) : -Math.sign(amount) * input.otherAmount!;
+  if (amount === 0 || Math.sign(amount) !== -Math.sign(otherAmount)) {
+    throw new AccountingError(
+      "NOT_A_TRANSFER",
+      "In a transfer the money leaves one account and reaches the other: one line out, one line in",
+      422
+    );
+  }
+
+  const [pounds, units] =
+    account.currency === BASE_CURRENCY ? [Math.abs(amount), Math.abs(otherAmount)] : [Math.abs(otherAmount), Math.abs(amount)];
+  const abroad = account.currency === BASE_CURRENCY ? other : account;
+  let rate: RateMicros;
+  try {
+    rate = rateBetween(units, pounds);
+  } catch (error) {
+    if (error instanceof MoneyError) throw new AccountingError("INVALID_RATE", error.message, 422);
+    throw error;
+  }
+
+  const side = (bank: typeof account, signed: Pence, description: string) => ({
+    accountId: bank.ledgerAccountId,
+    debit: signed > 0 ? pounds : 0,
+    credit: signed > 0 ? 0 : pounds,
+    description,
+    foreign: bank === abroad ? { currency: abroad.currency, amount: Math.sign(signed) * units, rate } : null,
+  });
+  const here = side(account, amount, line.description);
+  const there = side(other, otherAmount, otherLine?.description ?? line.description);
+  const [from, to] = amount < 0 ? [account, other] : [other, account];
+  // It is one event, on the day the money left; the other bank may show it later.
+  const date = amount < 0 || !otherLine ? line.date : otherLine.date;
+  const journal = await postFromStatement(
+    tx,
+    {
+      date,
+      memo: (input.memo?.trim() || `Transfer from ${from.name} to ${to.name}`).slice(0, 300),
+      reference: line.type,
+      sourceType: "SYSTEM",
+      sourceId: await statementSourceId(tx, otherLine ? [line.id, otherLine.id] : [line.id]),
+      lines: amount < 0 ? [there, here] : [here, there],
+    },
+    actor
+  );
+  // What the money actually cost is the best rate there is for spending it.
+  await rememberRate(tx, { currency: abroad.currency, date, rate, source: `Transfer, journal #${journal.number}` }, actor);
+
+  const match = async (bank: typeof account, statementLineId: string) => {
+    const bankLine = await tx.journalLine.findFirstOrThrow({
+      where: { entryId: journal.id, accountId: bank.ledgerAccountId },
+    });
+    return reconcile(tx, { bankAccountId: bank.id, statementLineIds: [statementLineId], journalLineIds: [bankLine.id] }, actor);
+  };
+  const reconciliation = await match(account, line.id);
+  const otherReconciliation = otherLine ? await match(other, otherLine.id) : null;
+  return { reconciliation, otherReconciliation, journalEntryId: journal.id, rate };
 }
 
 /**

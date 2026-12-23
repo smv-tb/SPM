@@ -33,7 +33,7 @@ export default async function BankReconciliationReportPage({
   let balance: number | null = null;
   try {
     asAt = reportDates(new URLSearchParams({ asAt: query.asAt ?? "" })).asAt;
-    balance = enteredBalance(query.balance, account.kind === "CREDIT_CARD");
+    balance = enteredBalance(query.balance, account.kind === "CREDIT_CARD", account.currency);
   } catch (error) {
     if (!(error instanceof AccountingError)) throw error;
     problem = error.message;

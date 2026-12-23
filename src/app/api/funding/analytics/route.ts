@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
 import { hasPermission } from "@/lib/permissions";
 import { bankPosition } from "@/lib/accounting/statements";
+import { BASE_CURRENCY } from "@/lib/currency";
 import {
   computeFundingForecast,
   computeCashPosition,
@@ -141,20 +142,27 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
   // imported statement balance (what the bank says), or its ledger balance
   // where no statement has been imported. Books data, so only for those who
   // can see the books; everyone else gets null and the tile says why.
-  let bank: { balance: number; asOf: string | null; accounts: number; fromStatement: boolean } | null = null;
+  let bank: { balance: number; asOf: string | null; accounts: number; fromStatement: boolean; foreign: number } | null = null;
   if (hasPermission(session, "books:view")) {
     // Bank accounts only: what is owed on a company credit card is not money in the bank.
     const accounts = await prisma.bankAccount.findMany({ where: { isArchived: false, kind: "BANK" } });
     if (accounts.length > 0) {
       const positions = await Promise.all(accounts.map((a) => bankPosition(prisma, a)));
-      const pence = positions.reduce((s, p) => s + (p.statementBalance ?? p.booksBalance), 0);
-      const dates = positions.flatMap((p) => (p.statementDate ? [p.statementDate] : [])).sort();
+      // An account in another currency counts at what the books hold it at in
+      // sterling: its statement is in naira, say, and must not be added to pounds.
+      const sterling = positions.filter((_, i) => accounts[i].currency === BASE_CURRENCY);
+      const pence = positions.reduce(
+        (s, p, i) => s + (accounts[i].currency === BASE_CURRENCY ? (p.statementBalance ?? p.booksBalance) : p.booksSterling),
+        0
+      );
+      const dates = sterling.flatMap((p) => (p.statementDate ? [p.statementDate] : [])).sort();
       bank = {
         balance: pence / 100,
         // The oldest statement date: the total is only as current as that.
         asOf: dates[0] ?? null,
         accounts: accounts.length,
-        fromStatement: positions.every((p) => p.statementBalance !== null),
+        fromStatement: sterling.length > 0 && sterling.every((p) => p.statementBalance !== null),
+        foreign: positions.length - sterling.length,
       };
     }
   }

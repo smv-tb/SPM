@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select-native";
 import { FormLabel } from "@/components/ui/form-label";
 import { clientFetch } from "@/lib/client-fetch";
-import { formatPence } from "@/lib/money";
+import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
 import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
 import {
@@ -86,11 +86,15 @@ export function StatementImportClient({ account }: { account: SerializedBankAcco
     profile && setProfile({ ...profile, columns: { ...profile.columns, [field]: value || null } });
 
   const isCard = account.kind === "CREDIT_CARD";
-  // A card's file has no sort code or account number to check lines against.
-  const fields = STATEMENT_FIELDS.filter((f) => !isCard || (f !== "sortCode" && f !== "accountNumber"));
+  const foreign = account.currency !== BASE_CURRENCY;
+  const money = (amount: number) => formatMoney(amount, account.currency);
+  // A card's file has no sort code or account number to check lines against; a foreign bank's has no sort code.
+  const fields = STATEMENT_FIELDS.filter((f) =>
+    f === "sortCode" ? !isCard && !foreign : f !== "accountNumber" || !isCard
+  );
   const required = profile ? requiredFields(profile) : [];
   // Balances are held negative while money is owed on a card; shown as what is owed.
-  const shownBalance = (pence: number) => formatPence(isCard && pence !== 0 ? -pence : pence);
+  const shownBalance = (pence: number) => money(isCard && pence !== 0 ? -pence : pence);
   const breaks = preview?.balances.breaks ?? [];
   const canImport =
     preview !== null &&
@@ -130,7 +134,9 @@ export function StatementImportClient({ account }: { account: SerializedBankAcco
             <p className="text-xs text-muted-foreground">
               {isCard
                 ? "Export the card's transactions from the card provider as CSV."
-                : "In Lloyds online banking, export the statement as CSV."}{" "}
+                : foreign
+                  ? `Export the statement from the bank as CSV, with amounts in ${account.currency}. The first time, say below which column is which; it is remembered.`
+                  : "In Lloyds online banking, export the statement as CSV."}{" "}
               Nothing is saved until you press Import; lines already imported are recognised and skipped.
             </p>
           </CardContent>
@@ -329,7 +335,7 @@ export function StatementImportClient({ account }: { account: SerializedBankAcco
                             ))}
                           </td>
                           <td className={`px-3 py-2 text-right tabular-nums ${(l.amount ?? 0) > 0 ? "text-emerald-700" : ""}`}>
-                            {l.amount === null ? "" : formatPence(l.amount)}
+                            {l.amount === null ? "" : money(l.amount)}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums">{l.balance === null ? "" : shownBalance(l.balance)}</td>
                           <td className="px-5 py-2">

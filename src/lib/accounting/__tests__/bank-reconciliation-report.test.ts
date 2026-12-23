@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  bankReconciliationColumn,
   bankReconciliationCsv,
+  bankReconciliationNote,
+  bankReconciliationSterling,
   bankReconciliationRows,
   bankReconciliationWarning,
   buildBankReconciliation,
@@ -171,5 +174,30 @@ describe("enteredBalance", () => {
   it("refuses anything else", () => {
     expect(() => enteredBalance("12.345", false)).toThrow("amount of money");
     expect(() => enteredBalance("abc", false)).toThrow("amount of money");
+  });
+});
+
+describe("an account in another currency", () => {
+  const report = buildBankReconciliation(base({ currency: "NGN", booksSterling: 52, statementBalance: 104000 }));
+
+  it("speaks in that currency, with its sterling value apart", () => {
+    expect(bankReconciliationNote(report)).toContain("₦10.00 is unexplained");
+    expect(bankReconciliationNote(report, (n) => `NGN ${n}`)).toContain("NGN 1000 is unexplained");
+    expect(bankReconciliationColumn(report)).toBe("Amount (NGN)");
+    expect(bankReconciliationSterling(report)).toBe("In the accounts this balance is held at £0.52.");
+    expect(Object.keys(bankReconciliationCsv(report)[0])).toEqual(["Item", "Amount (NGN)"]);
+  });
+
+  it("changes nothing for a sterling one", () => {
+    const sterling = buildBankReconciliation(base());
+    expect(sterling).toMatchObject({ currency: "GBP", booksSterling: 105000 });
+    expect(bankReconciliationSterling(sterling)).toBeNull();
+    expect(Object.keys(bankReconciliationCsv(sterling)[0])).toEqual(["Item", "Amount"]);
+  });
+
+  it("reads a typed balance with its own sign only", () => {
+    expect(enteredBalance("₦1,000.50", false, "NGN")).toBe(100050);
+    expect(() => enteredBalance("£1,000.50", false, "NGN")).toThrow("amount of money");
+    expect(enteredBalance("£1,000.50", false)).toBe(100050);
   });
 });

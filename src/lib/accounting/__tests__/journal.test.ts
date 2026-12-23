@@ -169,3 +169,33 @@ describe("foreign amounts", () => {
     expect(line).toEqual({ accountId: "bank", debit: 0, credit: 50000, foreign: foreign(-100_000_000) });
   });
 });
+
+describe("a bank account kept in another currency", () => {
+  const kept = new Map(accounts).set("naira", { id: "naira", code: "1210", name: "Naira account", isArchived: false, currency: "NGN" });
+  const check = (foreign: { currency: string; amount: number; rate: number } | null) =>
+    validateJournal(
+      { date, lines: [{ accountId: "naira", debit: 50000, credit: 0, foreign }, { accountId: "grant", debit: 0, credit: 50000 }] },
+      { lockDate: null, accounts: kept, mode: "post" }
+    );
+
+  it("needs the amount in that currency on every line", () => {
+    expect(check({ currency: "NGN", amount: 100_000_000, rate: 2_000_000_000 })).toEqual([]);
+    const [problem] = check(null);
+    expect(problem).toMatchObject({ code: "ACCOUNT_CURRENCY", line: 1 });
+    expect(problem.message).toContain("1210 Naira account is kept in NGN");
+    expect(codes(check({ currency: "USD", amount: 63_500, rate: 1_270_000 }))).toEqual(["ACCOUNT_CURRENCY"]);
+  });
+
+  it("allows for a large transfer's rate being rounded to six places, and no more", () => {
+    const large = (debit: number) =>
+      codes(
+        validateJournal(
+          { date, lines: [{ accountId: "bank", debit, credit: 0, foreign: { currency: "USD", amount: 1_273_456_789, rate: 1_273_457 } }, { accountId: "grant", debit: 0, credit: debit }] },
+          { lockDate: null, accounts: kept, mode: "post" }
+        )
+      );
+    // 1,273,456,789 at 1.273457 is 999,999,834: £10m has £3.93 of rounding in its rate.
+    expect(large(1_000_000_000)).toEqual([]);
+    expect(large(1_000_000_500)).toEqual(["RATE_MISMATCH"]);
+  });
+});

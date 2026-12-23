@@ -33,6 +33,12 @@ export async function latestRate(
   return { currency: row.currency, date: ledgerDateKey(row.date), rate: fromRate(toRate(row.rate)), source: row.source };
 }
 
+/** The rates used before, newest first, for a screen that posts lines of many dates. */
+export async function offeredRates(db: Pick<Tx, "exchangeRate">, currency: string): Promise<RateOffer[]> {
+  const rows = await db.exchangeRate.findMany({ where: { currency }, orderBy: { date: "desc" }, take: 500 });
+  return rows.map(auditable);
+}
+
 const auditable = (row: ExchangeRate) => ({
   currency: row.currency,
   date: ledgerDateKey(row.date),

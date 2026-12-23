@@ -30,6 +30,27 @@ export const CURRENCY_LABEL: Record<ForeignCurrency, string> = {
 
 const SYMBOL: Record<string, string> = { GBP: "£", NGN: "₦", USD: "US$", EUR: "€" };
 
+/** How a bank's own file may mark an amount. Sterling keeps to what it always accepted. */
+const MARKS: Record<string, readonly string[]> = {
+  GBP: ["£"],
+  NGN: ["₦", "NGN"],
+  USD: ["US$", "USD", "$"],
+  EUR: ["€", "EUR"],
+};
+
+/**
+ * Takes this currency's own mark off the front of an amount, before or after a
+ * minus sign. Any other currency's mark is left there, so the amount is then
+ * refused rather than read as the wrong money.
+ */
+export function stripCurrency(value: string, currency: string): string {
+  const text = value.trim();
+  const minus = text.startsWith("-") ? "-" : "";
+  const rest = minus ? text.slice(1) : text;
+  const mark = (MARKS[currency] ?? []).find((m) => rest.toUpperCase().startsWith(m));
+  return mark ? minus + rest.slice(mark.length).trimStart() : text;
+}
+
 export function isForeignCurrency(value: unknown): value is ForeignCurrency {
   return (FOREIGN_CURRENCIES as readonly unknown[]).includes(value);
 }
@@ -83,6 +104,25 @@ const NUMBER = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximu
 /** "₦1,000,000.00", "-US$25.00". For sterling alone, `formatPence` stays the usual choice. */
 export function formatMoney(minor: number, currency: string): string {
   return `${minor < 0 ? "-" : ""}${SYMBOL[currency] ?? `${currency} `}${NUMBER.format(Math.abs(minor) / 100)}`;
+}
+
+/** "1,000,000.00": for a column whose heading already names the currency, and for PDFs, whose fonts have no ₦. */
+export function formatPlain(minor: number): string {
+  return `${minor < 0 ? "-" : ""}${NUMBER.format(Math.abs(minor) / 100)}`;
+}
+
+/**
+ * The rate two real amounts imply: what a bank actually gave for a transfer.
+ * Rounded to the six places a rate holds, so the amounts stay the record.
+ */
+export function rateBetween(foreign: number, sterling: Pence): RateMicros {
+  if (!Number.isSafeInteger(foreign) || !Number.isSafeInteger(sterling) || foreign <= 0 || sterling <= 0) {
+    throw new MoneyError("Both amounts must be more than zero");
+  }
+  const divisor = BigInt(sterling);
+  const micros = Number((BigInt(foreign) * BigInt(MICROS) * BigInt(2) + divisor) / (divisor * BigInt(2)));
+  if (micros <= 0 || micros >= MAX_RATE * MICROS) throw new MoneyError("Those two amounts do not make a usable exchange rate");
+  return micros;
 }
 
 /** "₦2,000 per £1" */

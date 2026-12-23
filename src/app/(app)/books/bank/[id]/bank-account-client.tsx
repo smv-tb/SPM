@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
+import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
@@ -55,8 +56,10 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
   const lastPage = Math.max(1, Math.ceil(total / pageSize));
   // A card's balance is held negative while money is owed on it; people read
   // it the other way round, as what is owed.
+  const foreign = account.currency !== BASE_CURRENCY;
+  const money = (amount: number) => formatMoney(amount, account.currency);
   const isCard = account.kind === "CREDIT_CARD";
-  const shown = (pence: number) => formatPence(isCard && pence !== 0 ? -pence : pence);
+  const shown = (pence: number) => money(isCard && pence !== 0 ? -pence : pence);
   const difference =
     account.statementBalance !== null && account.statementBalance !== undefined
       ? (account.statementBalance - (account.booksBalance ?? 0)) * (isCard ? -1 : 1)
@@ -135,8 +138,11 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
               <p className="text-xs text-muted-foreground">
                 {difference === null || difference === 0
                   ? "All postings to date"
-                  : `${formatPence(Math.abs(difference))} ${difference > 0 ? "less" : "more"} than the statement`}
+                  : `${money(Math.abs(difference))} ${difference > 0 ? "less" : "more"} than the statement`}
               </p>
+              {foreign && (
+                <p className="text-xs text-muted-foreground">Held in the accounts at {formatPence(account.booksSterling ?? 0)}</p>
+              )}
             </CardContent>
           </Card>
           <Card>
@@ -217,7 +223,9 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
                 description={
                   isCard
                     ? "Export the card's transactions from the card provider as CSV, then import them here."
-                    : "Export a statement from Lloyds online banking as CSV, then import it here."
+                    : foreign
+                      ? "Export a statement from the bank as CSV, then import it here. The first time, you say which column is which."
+                      : "Export a statement from Lloyds online banking as CSV, then import it here."
                 }
               />
             ) : (
@@ -243,7 +251,7 @@ export function BankAccountClient({ account, lines, total, page, pageSize, impor
                         )}
                       </td>
                       <td className={`px-3 py-2 text-right tabular-nums ${l.amount > 0 ? "text-emerald-700" : ""}`}>
-                        {formatPence(l.amount)}
+                        {money(l.amount)}
                       </td>
                       <td className="px-5 py-2 text-right tabular-nums text-muted-foreground">
                         {l.balance === null ? "" : shown(l.balance)}

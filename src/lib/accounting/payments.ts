@@ -7,6 +7,7 @@ import { SYSTEM_ACCOUNT_CODES } from "./chart";
 import { allocationAmount, amountDue } from "./credit-note";
 import { allocatedByCreditNote } from "./credit-notes";
 import { calendarDateKey, toLedgerDate } from "./dates";
+import { BASE_CURRENCY } from "@/lib/currency";
 import { AccountingError } from "./errors";
 import { accountIdForCode, userId } from "./invoices";
 import { assertAllocationDate, isBankAccountCode, isCardAccountCode, receiptPostingLines, refundPostingLines } from "./payment";
@@ -94,6 +95,17 @@ export async function resolveBankAccount(tx: Tx, bankAccountId?: string | null, 
   }
   if (account.isArchived) {
     throw new AccountingError("ARCHIVED_ACCOUNT", `${account.code} ${account.name} is archived`, 422);
+  }
+  // Invoices and bills are in sterling, so there is no saying yet what a
+  // payment in another currency settles.
+  const bank = await tx.bankAccount.findUnique({ where: { ledgerAccountId: account.id }, select: { currency: true } });
+  if (bank && bank.currency !== BASE_CURRENCY) {
+    throw new AccountingError(
+      "FOREIGN_BANK",
+      `${account.code} ${account.name} is kept in ${bank.currency}: invoices and bills cannot be paid through it yet. ` +
+        "Post the statement line to the cost or income it is instead",
+      422
+    );
   }
   return account;
 }

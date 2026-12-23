@@ -1,5 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { formatMoney, formatRate, fromRate, isForeignCurrency, toRate, toSterling } from "@/lib/currency";
+import {
+  formatMoney,
+  formatPlain,
+  formatRate,
+  fromRate,
+  isForeignCurrency,
+  rateBetween,
+  stripCurrency,
+  toRate,
+  toSterling,
+} from "@/lib/currency";
 import { MoneyError } from "@/lib/money";
 
 describe("toRate / fromRate", () => {
@@ -56,4 +66,45 @@ describe("formatting", () => {
     expect(isForeignCurrency("GBP")).toBe(false);
     expect(isForeignCurrency("JPY")).toBe(false);
   });
+});
+
+describe("rateBetween", () => {
+  it("gives the rate two real amounts make", () => {
+    expect(rateBetween(200_000_000, 100_000)).toBe(toRate("2000"));
+    expect(fromRate(rateBetween(200_000_000, 98_039))).toBe("2040.004488");
+  });
+
+  it("explains the amounts it came from to within its own rounding", () => {
+    for (const [units, pounds] of [[127_000_013, 100_000_000], [33_333_333, 9_999_999], [1, 3], [500_000_000_000, 243_902_439]]) {
+      const rate = rateBetween(units, pounds);
+      expect(Math.abs(toSterling(units, rate) - pounds)).toBeLessThanOrEqual(1 + Math.floor(pounds / (2 * rate)));
+    }
+  });
+
+  it("refuses nothing, and a rate too extreme to hold", () => {
+    expect(() => rateBetween(0, 1)).toThrow(MoneyError);
+    expect(() => rateBetween(1, 0)).toThrow(MoneyError);
+    expect(() => rateBetween(1, 10_000_000_000)).toThrow(MoneyError);
+    expect(() => rateBetween(100_000_000_000_000, 1)).toThrow(MoneyError);
+  });
+});
+
+describe("stripCurrency", () => {
+  it("takes the account's own mark off", () => {
+    expect(stripCurrency("₦1,000.00", "NGN")).toBe("1,000.00");
+    expect(stripCurrency("-NGN 5", "NGN")).toBe("-5");
+    expect(stripCurrency("$5", "USD")).toBe("5");
+    expect(stripCurrency("US$5", "USD")).toBe("5");
+    expect(stripCurrency("£ 5", "GBP")).toBe("5");
+  });
+
+  it("leaves any other currency's there to be refused", () => {
+    expect(stripCurrency("£5", "NGN")).toBe("£5");
+    expect(stripCurrency("₦5", "GBP")).toBe("₦5");
+    expect(stripCurrency("GBP 5", "GBP")).toBe("GBP 5");
+  });
+});
+
+it("formats without a sign where a heading names the currency", () => {
+  expect(formatPlain(-100_000_000)).toBe("-1,000,000.00");
 });

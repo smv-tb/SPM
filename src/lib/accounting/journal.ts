@@ -37,6 +37,8 @@ export interface AccountRef {
   code: string;
   name: string;
   isArchived: boolean;
+  /** Set when this is a bank account kept in another currency. */
+  currency?: string | null;
 }
 
 export interface JournalValidationContext {
@@ -97,6 +99,12 @@ export function validateJournal(
     const account = ctx.accounts.get(l.accountId);
     if (!account) {
       problems.push({ code: "UNKNOWN_ACCOUNT", message: "Account does not exist", line });
+    } else if (account.currency && l.foreign?.currency !== account.currency) {
+      problems.push({
+        code: "ACCOUNT_CURRENCY",
+        message: `${account.code} ${account.name} is kept in ${account.currency}: give the amount in ${account.currency} and the exchange rate`,
+        line,
+      });
     } else if (account.isArchived) {
       problems.push({
         code: "ARCHIVED_ACCOUNT",
@@ -122,7 +130,9 @@ export function validateJournal(
 /**
  * Whether a line's foreign amount explains its sterling one. A penny either
  * way is allowed: converting several lines one by one can leave a journal a
- * penny out, and someone has to be able to put that penny somewhere.
+ * penny out, and someone has to be able to put that penny somewhere. A rate holds
+ * six decimal places, so one worked out from a large transfer's real figures can
+ * miss them by half its last place; that much is allowed on top.
  */
 function foreignProblem(foreign: ForeignAmount, sterling: Pence): Omit<JournalProblem, "line"> | null {
   const { currency, amount, rate } = foreign;
@@ -136,7 +146,8 @@ function foreignProblem(foreign: ForeignAmount, sterling: Pence): Omit<JournalPr
     return { code: "INVALID_AMOUNT", message: `Give the amount in ${currency}` };
   }
   const expected = toSterling(amount, rate);
-  if (Math.sign(amount) !== Math.sign(sterling) || Math.abs(expected - sterling) > 1) {
+  const allowed = 1 + Math.floor(Math.abs(sterling) / (2 * rate));
+  if (Math.sign(amount) !== Math.sign(sterling) || Math.abs(expected - sterling) > allowed) {
     return {
       code: "RATE_MISMATCH",
       message:

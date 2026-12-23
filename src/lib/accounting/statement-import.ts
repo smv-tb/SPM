@@ -12,6 +12,7 @@
  */
 
 import type { Pence } from "@/lib/money";
+import { BASE_CURRENCY, stripCurrency } from "@/lib/currency";
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 
@@ -118,6 +119,28 @@ export const CARD_PROFILE: ImportProfile = {
   dateFormat: "DD/MM/YYYY",
   numberFormat: "UK",
   amountSign: "OUT_POSITIVE",
+  balanceOwed: false,
+};
+
+/**
+ * A foreign bank's file, before anyone has seen one: nothing is mapped, so the
+ * import screen asks for every column instead of guessing at a layout.
+ */
+export const UNKNOWN_PROFILE: ImportProfile = {
+  columns: {
+    date: null,
+    type: null,
+    sortCode: null,
+    accountNumber: null,
+    description: null,
+    debit: null,
+    credit: null,
+    amount: null,
+    balance: null,
+  },
+  dateFormat: "DD/MM/YYYY",
+  numberFormat: "UK",
+  amountSign: null,
   balanceOwed: false,
 };
 
@@ -263,11 +286,15 @@ export function parseStatementDate(value: string, format: DateFormat): string | 
 
 /**
  * An amount in the given number format to pence. Blank is null (no amount in
- * that column). "£", spaces and thousands separators are accepted only where
+ * that column). The account's own currency mark ("£"), spaces and thousands separators are accepted only where
  * they belong to the chosen format; anything else is undefined (invalid).
  */
-export function parseStatementAmount(value: string, format: NumberFormat): Pence | null | undefined {
-  let v = clean(value).replace(/^£\s*/, "").replace(/^(-)£\s*/, "$1").replace(/\s/g, "");
+export function parseStatementAmount(
+  value: string,
+  format: NumberFormat,
+  currency: string = BASE_CURRENCY
+): Pence | null | undefined {
+  let v = stripCurrency(clean(value), currency).replace(/\s/g, "");
   if (v === "") return null;
   // Lloyds drops the leading zero on amounts under £1: ".47", "-.73".
   v = format === "UK" ? v.replace(/^(-?)\.(?=\d)/, "$10.") : v.replace(/^(-?),(?=\d)/, "$10,");
@@ -365,7 +392,7 @@ export function buildLines(
   rows: string[][],
   index: Partial<Record<StatementField, number>>,
   profile: ImportProfile,
-  account: { sortCode: string | null; accountNumber: string | null }
+  account: { sortCode: string | null; accountNumber: string | null; currency?: string }
 ): ParsedLine[] {
   if (rows.length > MAX_STATEMENT_LINES) {
     throw new StatementFileError(`The file has more than ${MAX_STATEMENT_LINES.toLocaleString("en-GB")} lines`);
@@ -381,13 +408,13 @@ export function buildLines(
     let amount: Pence | null = null;
     if (index.amount !== undefined) {
       // One signed column: the profile says which way round the sign is.
-      const signed = parseStatementAmount(cell(row, "amount"), profile.numberFormat);
+      const signed = parseStatementAmount(cell(row, "amount"), profile.numberFormat, account.currency);
       if (signed === undefined) errors.push(`"${clean(cell(row, "amount"))}" is not an amount`);
       else if (signed === null || signed === 0) errors.push("Has no amount");
       else amount = profile.amountSign === "OUT_POSITIVE" ? -signed : signed;
     } else {
-      const debit = parseStatementAmount(cell(row, "debit"), profile.numberFormat);
-      const credit = parseStatementAmount(cell(row, "credit"), profile.numberFormat);
+      const debit = parseStatementAmount(cell(row, "debit"), profile.numberFormat, account.currency);
+      const credit = parseStatementAmount(cell(row, "credit"), profile.numberFormat, account.currency);
       if (debit === undefined) errors.push(`"${clean(cell(row, "debit"))}" is not an amount`);
       if (credit === undefined) errors.push(`"${clean(cell(row, "credit"))}" is not an amount`);
       if (debit !== undefined && credit !== undefined) {
@@ -402,7 +429,7 @@ export function buildLines(
 
     let balance: Pence | null = null;
     if (index.balance !== undefined) {
-      const parsed = parseStatementAmount(cell(row, "balance"), profile.numberFormat);
+      const parsed = parseStatementAmount(cell(row, "balance"), profile.numberFormat, account.currency);
       if (parsed === undefined) errors.push(`"${clean(cell(row, "balance"))}" is not a balance`);
       // What we owe is held negative, so each balance still follows from the last.
       // (Nothing owed is plain zero, not minus zero.)

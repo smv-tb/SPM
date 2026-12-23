@@ -1,6 +1,6 @@
 import { Prisma, type JournalSourceType } from "@prisma/client";
 import { fromPence, toPence } from "@/lib/money";
-import { fromRate } from "@/lib/currency";
+import { BASE_CURRENCY, fromRate } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
@@ -42,9 +42,14 @@ async function loadAccounts(tx: Tx, lines: JournalLineDraft[]): Promise<Map<stri
   const ids = [...new Set(lines.map((l) => l.accountId))];
   const accounts = await tx.ledgerAccount.findMany({
     where: { id: { in: ids } },
-    select: { id: true, code: true, name: true, isArchived: true },
+    select: { id: true, code: true, name: true, isArchived: true, bankAccount: { select: { currency: true } } },
   });
-  return new Map(accounts.map((a) => [a.id, a]));
+  return new Map(
+    accounts.map(({ bankAccount, ...a }) => [
+      a.id,
+      { ...a, currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
+    ])
+  );
 }
 
 function throwIfProblems(problems: ReturnType<typeof validateJournal>, verb: string): void {

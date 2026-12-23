@@ -1026,16 +1026,21 @@ model BankAccount {
   /// Fixed once set (trigger): statements and matches were made against it.
   kind             BankAccountKind @default(BANK)
   ledgerAccountId  String          @unique
-  /// Six digits, no dashes: "309950". Null on a credit card.
+  /// What the account is kept in, and its statements with it. Fixed once set
+  /// (trigger). Anything but GBP makes every ledger line carry this currency.
+  currency         String          @default("GBP")
+  /// The bank's name; only on a foreign account, which has no sort code.
+  bankName         String?
+  /// Six digits, no dashes: "309950". Null on a credit card or a foreign account.
   sortCode         String?
-  /// Eight digits, **sealed** (`v1.<keyId>…`, see src/lib/accounting/bank-numbers.ts); a row
+  /// Eight digits (whatever its country uses on a foreign account), **sealed** (`v1.<keyId>…`, see src/lib/accounting/bank-numbers.ts); a row
   /// not yet converted by scripts/encrypt-bank-numbers.ts still holds the plain digits.
   /// Null on a credit card.
   accountNumber    String?
   /// A credit card's last four digits, to tell cards apart. The full card
   /// number is never stored. Null on a bank account.
   cardLastFour     String?
-  /// Keyed blind index of sort code + number (`<keyId>:<hex>`): what "no duplicate account"
+  /// Keyed blind index of sort code (or currency) + number (`<keyId>:<hex>`): what "no duplicate account"
   /// is enforced on, since two encryptions of one number never match. Null on legacy rows.
   accountNumberIdx String?         @unique
   /// How to read this bank's statement files: column names, date and number

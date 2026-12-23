@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
+import { accountNumberProblem } from "@/lib/accounting/account-details";
 import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
 
 /**
@@ -336,7 +337,9 @@ export const refundSchema = z.object({
 
 const bankDetails = {
   sortCode: z.string().regex(/^\s*\d{2}-?\d{2}-?\d{2}\s*$/, "A sort code is six digits, e.g. 30-99-50"),
-  accountNumber: z.string().regex(/^\s*\d{8}\s*$/, "An account number is eight digits"),
+  /** Only a length here: what it must look like depends on the account's currency. */
+  accountNumber: z.string().max(60),
+  bankName: z.string().trim().min(1, "Say which bank the account is with").max(100),
 };
 /** Four digits exactly, so a whole card number pasted by mistake is refused, not stored. */
 const cardLastFour = z.string().regex(/^\s*\d{4}\s*$/, "Give the last four digits of the card, and only those");
@@ -347,13 +350,16 @@ const bankAccountBase = {
 
 /**
  * A bank account (the default when `kind` is omitted) needs a sort code and
- * account number; a company credit card needs its last four digits, and takes
- * neither of the others.
+ * account number, or when it is kept in another currency the bank's name and
+ * its number there; a company credit card needs its last four digits, and takes
+ * none of the others.
  */
 export const bankAccountCreateSchema = z
   .object({
     ...bankAccountBase,
     kind: z.enum(["BANK", "CREDIT_CARD"]).default("BANK"),
+    currency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).default(BASE_CURRENCY),
+    bankName: bankDetails.bankName.optional(),
     sortCode: bankDetails.sortCode.optional(),
     accountNumber: bankDetails.accountNumber.optional(),
     cardLastFour: cardLastFour.optional(),
@@ -364,9 +370,18 @@ export const bankAccountCreateSchema = z
       if (v.cardLastFour === undefined) problem("cardLastFour", "Give the last four digits of the card");
       if (v.sortCode !== undefined) problem("sortCode", "A credit card has no sort code");
       if (v.accountNumber !== undefined) problem("accountNumber", "A credit card has no account number");
+      if (v.bankName !== undefined) problem("bankName", "A credit card has no bank name");
+      if (v.currency !== BASE_CURRENCY) problem("currency", "A company credit card is kept in sterling");
     } else {
-      if (v.sortCode === undefined) problem("sortCode", "A sort code is six digits, e.g. 30-99-50");
-      if (v.accountNumber === undefined) problem("accountNumber", "An account number is eight digits");
+      if (v.currency === BASE_CURRENCY) {
+        if (v.sortCode === undefined) problem("sortCode", "A sort code is six digits, e.g. 30-99-50");
+        if (v.bankName !== undefined) problem("bankName", "A UK account is identified by its sort code");
+      } else {
+        if (v.bankName === undefined) problem("bankName", "Say which bank the account is with");
+        if (v.sortCode !== undefined) problem("sortCode", "Only a UK sterling account has a sort code");
+      }
+      const wrong = accountNumberProblem(v.currency, v.accountNumber);
+      if (wrong) problem("accountNumber", wrong);
       if (v.cardLastFour !== undefined) problem("cardLastFour", "Card digits belong to a credit card");
     }
   });
@@ -375,6 +390,7 @@ export const bankAccountUpdateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
     sortCode: bankDetails.sortCode.optional(),
+    bankName: bankDetails.bankName.optional(),
     accountNumber: bankDetails.accountNumber.optional(),
     cardLastFour: cardLastFour.optional(),
     isArchived: z.boolean().optional(),
@@ -418,6 +434,18 @@ export const reconcileBillsSchema = z.object({
 export const reconcileCreateSchema = z.object({
   statementLineId: z.string().uuid("Invalid statement line"),
   accountId: z.string().uuid("Choose an account"),
+  memo: z.string().max(300).nullable().optional(),
+  /** Foreign units per £1: needed on an account in another currency, refused on a sterling one. */
+  exchangeRate: amount.nullable().optional(),
+  rateSource: z.string().trim().max(100).nullable().optional(),
+});
+
+/** The other side of a transfer: its line on that statement, or its amount in that account's currency. */
+export const reconcileTransferSchema = z.object({
+  statementLineId: z.string().uuid("Invalid statement line"),
+  otherBankAccountId: z.string().uuid("Choose the other account"),
+  otherStatementLineId: z.string().uuid("Invalid statement line").nullable().optional(),
+  otherAmount: amount.nullable().optional(),
   memo: z.string().max(300).nullable().optional(),
 });
 

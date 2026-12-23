@@ -1,4 +1,4 @@
-import type { Pence } from "@/lib/money";
+import type { BankPosition } from "../statements";
 import { bankAccountNumberContext, maskedNumberOrUnreadable } from "../bank-numbers";
 
 interface BankAccountRow {
@@ -6,6 +6,8 @@ interface BankAccountRow {
   name: string;
   kind: "BANK" | "CREDIT_CARD";
   ledgerAccountId: string;
+  currency: string;
+  bankName: string | null;
   sortCode: string | null;
   accountNumber: string | null;
   cardLastFour: string | null;
@@ -21,7 +23,7 @@ interface BankAccountRow {
  */
 export function serializeBankAccount(
   account: BankAccountRow,
-  position?: { statementBalance: Pence | null; statementDate: string | null; booksBalance: Pence; unreconciled: number }
+  position?: BankPosition
 ) {
   const sortCode =
     account.sortCode === null
@@ -38,13 +40,16 @@ export function serializeBankAccount(
     ledgerAccountId: account.ledgerAccountId,
     ledgerAccountCode: account.ledgerAccount?.code ?? null,
     ledgerAccountName: account.ledgerAccount?.name ?? null,
+    /** What its statement, balances and matches are in. */
+    currency: account.currency,
+    bankName: account.bankName,
     sortCode,
     accountNumberMasked,
     cardLastFour: account.cardLastFour,
     details:
       account.kind === "CREDIT_CARD"
         ? `Credit card ending ${account.cardLastFour ?? "????"}`
-        : `${sortCode} · ${accountNumberMasked}`,
+        : `${account.bankName ?? sortCode} · ${accountNumberMasked}`,
     isArchived: account.isArchived,
     ...(position ?? {}),
   };

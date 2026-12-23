@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { BASE_CURRENCY } from "@/lib/currency";
 import { isBankAccountCode, isCardAccountCode } from "./payment";
 
 export interface BankAccountOption {
@@ -13,9 +14,15 @@ export interface BankAccountOption {
  * a customer cannot pay into one.
  */
 export async function bankAccountOptions(options: { cards?: boolean } = {}): Promise<BankAccountOption[]> {
+  // Not the accounts kept in another currency: payments are in sterling so far.
   const [banks, cards] = await Promise.all([
     prisma.ledgerAccount.findMany({
-      where: { type: "ASSET", isArchived: false, code: { startsWith: "12" } },
+      where: {
+        type: "ASSET",
+        isArchived: false,
+        code: { startsWith: "12" },
+        OR: [{ bankAccount: null }, { bankAccount: { currency: BASE_CURRENCY } }],
+      },
       select: { id: true, code: true, name: true },
       orderBy: { code: "asc" },
     }),

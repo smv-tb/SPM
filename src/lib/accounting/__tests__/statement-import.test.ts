@@ -11,6 +11,7 @@ import {
   fingerprintKeys,
   parseCsv,
   parseStatementAmount,
+  UNKNOWN_PROFILE,
   parseStatementDate,
   profileFrom,
   requiredFields,
@@ -347,5 +348,20 @@ describe("profileFrom", () => {
     expect(custom.numberFormat).toBe("EU");
     expect(custom.columns.balance).toBeNull();
     expect(custom.columns.date).toBe("Transaction Date");
+  });
+});
+
+describe("a statement in another currency", () => {
+  it("accepts its own mark and refuses any other", () => {
+    expect(parseStatementAmount("₦1,250.50", "UK", "NGN")).toBe(125050);
+    expect(parseStatementAmount("-NGN 1,250.50", "UK", "NGN")).toBe(-125050);
+    expect(parseStatementAmount("£1,250.50", "UK", "NGN")).toBeUndefined();
+    expect(parseStatementAmount("₦1,250.50", "UK")).toBeUndefined();
+  });
+
+  it("starts from no layout, so every column is asked for", () => {
+    const profile = profileFrom(null, UNKNOWN_PROFILE);
+    const { problems } = resolveColumns(["Transaction Date", "Balance"], profile);
+    expect(problems.map((p) => p.field)).toEqual(["date", "description", "debit", "credit"]);
   });
 });

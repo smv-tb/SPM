@@ -11,11 +11,13 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select-native";
 import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
+import { BASE_CURRENCY, formatMoney, formatRate, toRate, toSterling } from "@/lib/currency";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
 import type { ReconcileView } from "@/lib/accounting/reconciliation";
 import type { Candidate, Confidence } from "@/lib/accounting/reconcile-match";
+import { TransferForm } from "@/components/books/TransferForm";
 import { RECEIPT_ACCEPT, uploadReceipt } from "@/components/books/ReceiptsPanel";
 import { CheckCircle2, Paperclip, Wand2 } from "lucide-react";
 
@@ -35,6 +37,24 @@ interface Props {
   canReconcile: boolean;
 }
 
+interface Creating {
+  accountId: string;
+  memo: string;
+  receipt: File | null;
+  /** On a foreign account: units per £1, and where that came from. */
+  rate: string;
+  rateSource: string;
+}
+
+/** What a foreign amount comes to at a typed rate, or null while it is not one. */
+function sterlingAt(amount: number, rate: string): string | null {
+  try {
+    return formatPence(Math.abs(toSterling(amount, toRate(rate))));
+  } catch {
+    return null;
+  }
+}
+
 const CONFIDENCE: Record<Confidence, { label: string; variant: "success" | "warning" | "neutral" }> = {
   HIGH: { label: "Sure", variant: "success" },
   MEDIUM: { label: "Likely", variant: "warning" },
@@ -44,12 +64,30 @@ const CONFIDENCE: Record<Confidence, { label: string; variant: "success" | "warn
 export function ReconcileClient({ account, view, accounts, recent, canReconcile }: Props) {
   const router = useRouter();
   const [chosen, setChosen] = useState<Record<string, number>>({});
-  const [creating, setCreating] = useState<
-    Record<string, { accountId: string; memo: string; receipt: File | null } | undefined>
-  >({});
+  const [creating, setCreating] = useState<Record<string, Creating | undefined>>({});
+  const [transferring, setTransferring] = useState<string | null>(null);
   const [paying, setPaying] = useState<Record<string, { contactId: string; ids: string[] } | undefined>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+
+  const foreign = view.currency !== BASE_CURRENCY;
+  const money = (amount: number) => formatMoney(amount, view.currency);
+
+  /** Opens "post to an account" on a line, with the last rate used on or before its day filled in to check. */
+  function startCreating(line: { id: string; date: string }, accountId = "") {
+    const offer = view.rates.find((r) => r.date <= line.date);
+    setTransferring(null);
+    setCreating({
+      ...creating,
+      [line.id]: {
+        accountId,
+        memo: "",
+        receipt: null,
+        rate: offer?.rate ?? "",
+        rateSource: offer ? offer.source : "",
+      },
+    });
+  }
 
   const suggestionFor = new Map(view.suggestions.map((s) => [s.statementLineId, s]));
   const autoCount = view.suggestions.filter((s) => s.auto).length;
@@ -79,8 +117,12 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
     return payload;
   }
 
-  async function accept(lineId: string, c: Candidate) {
-    if (c.kind === "CREATE") {
+  async function accept(line: { id: string; date: string }, c: Candidate) {
+    const lineId = line.id;
+    if (c.kind === "CREATE" && foreign) {
+      // The account is known, the rate is not: that is for a person to check.
+      startCreating(line, c.accountId);
+    } else if (c.kind === "CREATE") {
       await send(
         `${base}/create`,
         { method: "POST", body: JSON.stringify({ statementLineId: lineId, accountId: c.accountId, memo: null }) },
@@ -105,10 +147,15 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
   }
 
   /** Posts the line to an account and matches it, then attaches the receipt chosen with it, if any. */
-  async function postAndMatch(lineId: string, create: { accountId: string; memo: string; receipt: File | null }) {
+  async function postAndMatch(lineId: string, create: Creating) {
     const result = await send(`${base}/create`, {
       method: "POST",
-      body: JSON.stringify({ statementLineId: lineId, accountId: create.accountId, memo: create.memo.trim() || null }),
+      body: JSON.stringify({
+        statementLineId: lineId,
+        accountId: create.accountId,
+        memo: create.memo.trim() || null,
+        ...(foreign ? { exchangeRate: create.rate.trim(), rateSource: create.rateSource.trim() } : {}),
+      }),
     });
     if (!result) return;
     setCreating((current) => ({ ...current, [lineId]: undefined }));
@@ -177,10 +224,16 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
             from the bank statement is offered as a match, so it is counted once.
           </p>
         )}
+        {foreign && (
+          <p className="text-sm text-muted-foreground">
+            This account is in {view.currency}, and so is every amount here. Posting a line asks for the exchange rate and
+            shows what it comes to in pounds. Record money moved to or from your sterling account as a transfer.
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
           {view.lines.length === 0
             ? "Every statement line is reconciled."
-            : `${view.lines.length} statement line${view.lines.length === 1 ? "" : "s"} to reconcile; ${autoCount} can be matched automatically. Only matches marked Sure are applied automatically — everything else waits for you. Lines you post or match by hand are remembered: once the same kind of line has gone the same way twice, the next one is Sure.`}
+            : `${view.lines.length} statement line${view.lines.length === 1 ? "" : "s"} to reconcile; ${autoCount} can be matched automatically. Only matches marked Sure are applied automatically — everything else waits for you. Lines you post or match by hand are remembered${foreign ? ", so the account is filled in next time." : ": once the same kind of line has gone the same way twice, the next one is Sure."}`}
         </p>
 
         {message && (
@@ -230,7 +283,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                         </p>
                       </div>
                       <p className={`tabular-nums font-semibold ${line.amount > 0 ? "text-emerald-700" : ""}`}>
-                        {formatPence(line.amount)}
+                        {money(line.amount)}
                       </p>
                     </div>
 
@@ -246,7 +299,9 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                           <p className="text-xs text-muted-foreground">
                             {pick.reasons.join(" · ")}
                             {pick.kind === "CREATE"
-                              ? " · matching posts it to the books"
+                              ? foreign
+                                ? " · you check the exchange rate before it is posted"
+                                : " · matching posts it to the books"
                               : pick.kind !== "BOOK" && " · matching records the payment"}
                           </p>
                         </div>
@@ -266,8 +321,8 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                             </Select>
                           )}
                           {canReconcile && (
-                            <Button size="sm" disabled={busy} onClick={() => accept(line.id, pick)}>
-                              Match
+                            <Button size="sm" disabled={busy} onClick={() => accept(line, pick)}>
+                              {pick.kind === "CREATE" && foreign ? "Check and post…" : "Match"}
                             </Button>
                           )}
                         </div>
@@ -276,7 +331,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                       <p className="text-sm text-muted-foreground">Nothing in the books matches this yet.</p>
                     )}
 
-                    {canReconcile && line.amount !== 0 && contacts.length > 0 && !create &&
+                    {canReconcile && line.amount !== 0 && contacts.length > 0 && !create && transferring !== line.id &&
                       (pay ? (
                         <div className="rounded-lg border border-border p-3 space-y-2 text-sm">
                           <Select
@@ -318,7 +373,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                                 }
                               />
                               <span>
-                                {d.label} · {formatDate(d.issueDate)} · {formatPence(d.amountDue)} owed
+                                {d.label} · {formatDate(d.issueDate)} · {money(d.amountDue)} owed
                               </span>
                             </label>
                           ))}
@@ -327,8 +382,8 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                               {payTotal === size
                                 ? `Exactly what these ${words.docs} owe.`
                                 : payTotal > size
-                                  ? `The money covers the oldest first; ${formatPence(payTotal - size)} of these stays owed.`
-                                  : `${formatPence(size - payTotal)} more than these owe; the extra is kept as ${words.extra}.`}
+                                  ? `The money covers the oldest first; ${money(payTotal - size)} of these stays owed.`
+                                  : `${money(size - payTotal)} more than these owe; the extra is kept as ${words.extra}.`}
                             </p>
                           )}
                           <div className="flex gap-2">
@@ -382,6 +437,28 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                             value={create.memo}
                             onChange={(e) => setCreating({ ...creating, [line.id]: { ...create, memo: e.target.value } })}
                           />
+                          {foreign && (
+                            <>
+                              <Input
+                                aria-label={`Exchange rate for ${line.description}`}
+                                className="w-36"
+                                inputMode="decimal"
+                                placeholder={`${view.currency} per £1`}
+                                value={create.rate}
+                                onChange={(e) => setCreating({ ...creating, [line.id]: { ...create, rate: e.target.value } })}
+                              />
+                              <Input
+                                aria-label={`Where the rate for ${line.description} came from`}
+                                className="w-56"
+                                placeholder="Where the rate came from"
+                                maxLength={100}
+                                value={create.rateSource}
+                                onChange={(e) =>
+                                  setCreating({ ...creating, [line.id]: { ...create, rateSource: e.target.value } })
+                                }
+                              />
+                            </>
+                          )}
                           <label className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-input text-sm cursor-pointer hover:bg-muted/40 max-w-64">
                             <Paperclip className="w-3.5 h-3.5 shrink-0" aria-hidden />
                             <span className="truncate">{create.receipt ? create.receipt.name : "Receipt (optional)"}</span>
@@ -395,28 +472,64 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                               }
                             />
                           </label>
-                          <Button size="sm" disabled={busy || !create.accountId} onClick={() => postAndMatch(line.id, create)}>
+                          <Button size="sm" disabled={busy || !create.accountId || (foreign && (!sterlingAt(line.amount, create.rate) || !create.rateSource.trim()))} onClick={() => postAndMatch(line.id, create)}>
                             Post and match
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setCreating({ ...creating, [line.id]: undefined })}>
                             Cancel
                           </Button>
                         </div>
+                      ) : transferring === line.id ? (
+                        <TransferForm
+                          line={line}
+                          currency={view.currency}
+                          accounts={view.transferAccounts}
+                          busy={busy}
+                          onCancel={() => setTransferring(null)}
+                          onSubmit={(body) =>
+                            send(
+                              `${base}/transfer`,
+                              { method: "POST", body: JSON.stringify({ statementLineId: line.id, ...body }) },
+                              "Transfer recorded and matched."
+                            ).then((ok) => ok && setTransferring(null))
+                          }
+                        />
                       ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setCreating({ ...creating, [line.id]: { accountId: "", memo: "", receipt: null } })}
-                        >
-                          {line.amount < 0
-                            ? suppliers.length > 0
-                              ? "Other money out (not a bill)…"
-                              : "Spend money…"
-                            : customers.length > 0
-                              ? "Other money in (not an invoice)…"
-                              : "Receive money…"}
-                        </Button>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => startCreating(line)}
+                          >
+                            {line.amount < 0
+                              ? suppliers.length > 0
+                                ? "Other money out (not a bill)…"
+                                : "Spend money…"
+                              : customers.length > 0
+                                ? "Other money in (not an invoice)…"
+                                : "Receive money…"}
+                          </Button>
+                          {view.transferAccounts.length > 0 && !pay && (
+                            <Button variant="ghost" size="sm" onClick={() => setTransferring(line.id)}>
+                              {foreign
+                                ? "Transfer with a sterling account…"
+                                : `Transfer ${moneyIn ? "from" : "to"} a foreign account…`}
+                            </Button>
+                          )}
+                        </div>
                       ))}
+                    {foreign && create && sterlingAt(line.amount, create.rate) && (
+                      <p className="text-xs text-muted-foreground" role="status">
+                        {money(Math.abs(line.amount))} at {formatRate(toRate(create.rate), view.currency)} is{" "}
+                        {sterlingAt(line.amount, create.rate)}.
+                        {(() => {
+                          const offer = view.rates.find((r) => r.date <= line.date);
+                          return offer && offer.rate === create.rate.trim()
+                            ? ` Last used for ${formatDate(offer.date)}: check it is still right.`
+                            : "";
+                        })()}
+                      </p>
+                    )}
                     {canReconcile && contacts.length > 0 && create && (
                       <p className="text-xs text-amber-700">
                         {moneyIn
@@ -448,7 +561,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                           {b.label}
                         </Link>
                       </td>
-                      <td className="px-5 py-2 text-right tabular-nums">{formatPence(b.amount)}</td>
+                      <td className="px-5 py-2 text-right tabular-nums">{money(b.amount)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -475,7 +588,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                         {r.statement.map((s) => (
                           <span key={s.description + s.date} className="block">
                             {formatDate(s.date)} · {s.description} ·{" "}
-                            <span className="tabular-nums">{formatPence(s.amount)}</span>
+                            <span className="tabular-nums">{money(s.amount)}</span>
                           </span>
                         ))}
                       </td>

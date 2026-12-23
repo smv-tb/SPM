@@ -10,7 +10,8 @@ export type JournalProblemCode =
   | "LOCKED_PERIOD"
   | "UNSUPPORTED_CURRENCY"
   | "INVALID_RATE"
-  | "RATE_MISMATCH";
+  | "RATE_MISMATCH"
+  | "ACCOUNT_CURRENCY";
 
 /** A broken rule, reported per document line where it belongs to one. */
 export interface RuleProblem {

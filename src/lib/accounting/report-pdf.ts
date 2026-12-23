@@ -38,6 +38,8 @@ export interface ReportPdf {
   /** One heading per amount column, e.g. the dates. */
   columns: string[];
   rows: ReportRow[];
+  /** How amounts are printed; pounds when omitted. */
+  money?: (amount: number) => string;
   /** A closing sentence, e.g. that the sheet balances. */
   note?: string | null;
 }
@@ -143,7 +145,7 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
     );
     row.amounts.forEach((amount, i) => {
       if (amount === null) return;
-      text(formatPence(amount), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
+      text((report.money ?? formatPence)(amount), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
     });
     y -= height;
     if (row.kind === "grandTotal" || row.kind === "sectionTotal") y -= 6;

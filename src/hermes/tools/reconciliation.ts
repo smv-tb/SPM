@@ -1,11 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { bankAccountNumberContext, maskNumber, openNumber } from "@/lib/accounting/bank-numbers";
+import { parseAmount, parseRate } from "@/lib/accounting/input";
+import { fromRate } from "@/lib/currency";
 import { hermesActor } from "@/lib/hermes-principal";
 import {
   reconcileView,
   reconcile,
   reconcileWithInvoices,
   createAndReconcile,
+  reconcileTransfer,
   unreconcile,
   autoReconcile,
 } from "@/lib/accounting/reconciliation";
@@ -15,7 +18,7 @@ export function registerReconciliationTools(
   handlers: Map<string, (args: Record<string, unknown>) => Promise<unknown>>
 ) {
   handlers.set("reconciliation_view", defineTool(
-    "Everything the reconcile screen needs: unreconciled statement lines, auto-suggestions, and loose book entries (entries in the books not yet matched to the statement). Suggestions are learned from earlier reconciliations: a CREATE candidate means lines described like this one were posted straight to that account before (apply it with reconciliation_create_and_reconcile). Returns an object with `lines`, `suggestions` and `bookOnly`.",
+    "Amounts are integer hundredths of the account's own currency, given as `currency` (pence on a sterling account, kobo on a naira one): never read a foreign amount as pounds. Everything the reconcile screen needs: unreconciled statement lines, auto-suggestions, and loose book entries (entries in the books not yet matched to the statement). Suggestions are learned from earlier reconciliations: a CREATE candidate means lines described like this one were posted straight to that account before (apply it with reconciliation_create_and_reconcile). Returns an object with `lines`, `suggestions` and `bookOnly`.",
     {
       type: "object",
       properties: {
@@ -33,7 +36,7 @@ export function registerReconciliationTools(
   ));
 
   handlers.set("reconciliation_create", defineTool(
-    `Match statement lines to book entries. Both sides must belong to the same bank account, be unreconciled, and come to the same total amount. Returns the created BankReconciliation.`,
+    `Match statement lines to book entries. Both sides must belong to the same bank account, be unreconciled, and come to the same total amount, in the account's own currency. Returns the created BankReconciliation.`,
     {
       type: "object",
       properties: {
@@ -93,7 +96,7 @@ export function registerReconciliationTools(
   ));
 
   handlers.set("reconciliation_create_and_reconcile", defineTool(
-    "A statement line with nothing in the books yet (bank charges, card purchases, HMRC, etc.): posts a journal to the chosen account on the statement date and reconciles it in one step. Money out debits the target account, money in credits it. Trade Debtors and the bank's own account are refused. Returns { reconciliation, journalEntryId }.",
+    "A statement line with nothing in the books yet (bank charges, card purchases, HMRC, etc.): posts a journal to the chosen account on the statement date and reconciles it in one step. Money out debits the target account, money in credits it. Trade Debtors and the bank's own account are refused. On an account that is not in GBP, exchangeRate and rateSource are required: ask the person for the rate, never invent one (reconciliation_view lists earlier ones under `rates`). Money moved to or from one of the company's accounts in another currency is refused here: use reconciliation_transfer. Returns { reconciliation, journalEntryId }.",
     {
       type: "object",
       properties: {
@@ -101,6 +104,8 @@ export function registerReconciliationTools(
         statementLineId: { type: "string" },
         accountId: { type: "string", description: "The ledger account to post the other side to (not the bank account, not Trade Debtors)" },
         memo: { type: "string", description: "Optional memo for the journal entry (defaults to the statement line description)" },
+        exchangeRate: { type: "string", description: "Foreign units per £1, e.g. \"2000\". Required on a foreign account, refused on a sterling one" },
+        rateSource: { type: "string", description: "Where the rate came from. Required with exchangeRate" },
       },
       required: ["bankAccountId", "statementLineId", "accountId"],
     },
@@ -110,14 +115,46 @@ export function registerReconciliationTools(
         const statementLineId = String(args.statementLineId);
         const accountId = String(args.accountId);
         const memo = args.memo ? String(args.memo) : undefined;
+        const exchangeRate = args.exchangeRate ? parseRate(String(args.exchangeRate)) : null;
+        const rateSource = args.rateSource ? String(args.rateSource) : null;
         const result = await prisma.$transaction(async (tx) => {
           return createAndReconcile(
             tx,
-            { bankAccountId, statementLineId, accountId, memo },
+            { bankAccountId, statementLineId, accountId, memo, exchangeRate, rateSource },
             hermesActor()
           );
         });
         return createToolResponse(result);
+      });
+    }
+  ));
+
+  handlers.set("reconciliation_transfer", defineTool(
+    "Record a statement line as money moved between the company's sterling account and one of its accounts in another currency, and match it: posts one journal with what really left one account and reached the other, the exchange rate being worked out from the two. Give the other side as its statement line (otherStatementLineId, from `transferAccounts` in reconciliation_view; it is matched too) or, if that statement is not imported yet, as otherAmount. Returns { reconciliation, otherReconciliation, journalEntryId, exchangeRate }, the rate in foreign units per £1.",
+    {
+      type: "object",
+      properties: {
+        bankAccountId: { type: "string", description: "The bank account the statement line sits on" },
+        statementLineId: { type: "string" },
+        otherBankAccountId: { type: "string", description: "The bank account at the other end, in the other currency" },
+        otherStatementLineId: { type: "string", description: "Its line there. Give this or otherAmount, not both" },
+        otherAmount: { type: "string", description: "The amount there, in that account's currency, without a sign or symbol, e.g. \"1000000.00\"" },
+        memo: { type: "string" },
+      },
+      required: ["bankAccountId", "statementLineId", "otherBankAccountId"],
+    },
+    async (args) => {
+      return tryCatchTool(async () => {
+        const input = {
+          bankAccountId: String(args.bankAccountId),
+          statementLineId: String(args.statementLineId),
+          otherBankAccountId: String(args.otherBankAccountId),
+          otherStatementLineId: args.otherStatementLineId ? String(args.otherStatementLineId) : null,
+          otherAmount: args.otherAmount ? parseAmount(String(args.otherAmount)) : null,
+          memo: args.memo ? String(args.memo) : null,
+        };
+        const { rate, ...result } = await prisma.$transaction((tx) => reconcileTransfer(tx, input, hermesActor()));
+        return createToolResponse({ ...result, exchangeRate: fromRate(rate) });
       });
     }
   ));
@@ -163,7 +200,7 @@ export function registerReconciliationTools(
   ));
 
   handlers.set("reconciliation_bank_accounts", defineTool(
-    "List all bank accounts and company credit cards (kind BANK or CREDIT_CARD) with their ledger account details, statement line counts (total and unreconciled), and latest balance. A card's balance is negative while money is owed on it.",
+    "List all bank accounts and company credit cards (kind BANK or CREDIT_CARD) with their ledger account details, statement line counts (total and unreconciled), and latest balance. Balances are in the account's own `currency`: never add accounts in different currencies together. A card's balance is negative while money is owed on it.",
     {
       type: "object",
       properties: {},
@@ -191,6 +228,8 @@ export function registerReconciliationTools(
               id: a.id,
               name: a.name,
               kind: a.kind,
+              currency: a.currency,
+              bankName: a.bankName,
               sortCode: a.sortCode,
               accountNumberMasked:
                 a.accountNumber === null ? null : maskNumber(openNumber(a.accountNumber, bankAccountNumberContext(a.id))),

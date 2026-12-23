@@ -42,7 +42,7 @@ export interface TrancheReconciliation {
 
 export interface FundingAnalyticsData {
   /** The real balance from Books → Bank; null without books access or a bank account. */
-  bank: { balance: number; asOf: string | null; accounts: number; fromStatement: boolean } | null;
+  bank: { balance: number; asOf: string | null; accounts: number; fromStatement: boolean; foreign: number } | null;
   canSeeBank: boolean;
   securedCash: number;
   bankedCash: number;
@@ -180,9 +180,10 @@ export function FundingAnalyticsSection({ projectId, initialData, refreshToken =
   // "Secured" is money awarded to us; "Funding received" is the part that has
   // landed, worked out from the funding records. "In Bank" is neither: it is
   // the bank's own balance, from Books → Bank, so the two can be compared.
+  const foreignHint = data.bank?.foreign ? "; foreign accounts at their value in the books" : "";
   const bankHint = data.bank
     ? data.bank.fromStatement
-      ? `Bank statement${data.bank.accounts > 1 ? `s (${data.bank.accounts} accounts)` : ""}${data.bank.asOf ? `, ${formatDate(data.bank.asOf)}` : ""}`
+      ? `Bank statement${data.bank.accounts > 1 ? `s (${data.bank.accounts} accounts)` : ""}${data.bank.asOf ? `, ${formatDate(data.bank.asOf)}` : ""}${foreignHint}`
       : "From the books — import a statement to use the bank's own figure"
     : data.canSeeBank
       ? "Add the bank account in Books → Bank"
