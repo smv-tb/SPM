@@ -25,6 +25,26 @@ const post = (lines = balanced, lockDate: Date | null = null) =>
   validateJournal({ date, lines }, { lockDate, accounts, mode: "post" });
 const codes = (problems: { code: string }[]) => problems.map((p) => p.code);
 
+describe("accounts kept company by company", () => {
+  const withLoan = new Map(accounts).set("loan", { id: "loan", code: "1310", name: "Owed by connected companies", isArchived: false, perCompany: true });
+  const lines = (connectedCompanyId?: string) => [
+    { accountId: "loan", debit: 100, credit: 0, connectedCompanyId },
+    { accountId: "bank", debit: 0, credit: 100 },
+  ];
+  const check = (mode: "draft" | "post", id?: string) =>
+    validateJournal({ date, lines: lines(id) }, { lockDate: null, accounts: withLoan, mode });
+
+  it("needs the company on each line, in a draft too", () => {
+    expect(check("post")).toEqual([expect.objectContaining({ code: "COMPANY_NEEDED", line: 1 })]);
+    expect(codes(check("draft"))).toEqual(["COMPANY_NEEDED"]);
+    expect(check("post", "acme")).toEqual([]);
+  });
+
+  it("keeps the company on the reversal", () => {
+    expect(reverseLines(lines("acme"))[0]).toMatchObject({ credit: 100, connectedCompanyId: "acme" });
+  });
+});
+
 describe("validateJournal (post)", () => {
   it("accepts a balanced two-line journal", () => {
     expect(post()).toEqual([]);

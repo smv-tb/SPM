@@ -20,13 +20,16 @@ export default async function JournalPage({ params }: PageProps) {
   if (!hasPermission(session, "books:view")) redirect("/dashboard");
 
   const { id } = await params;
-  const [entry, accounts] = await Promise.all([
+  const [entry, accounts, companies] = await Promise.all([
     prisma.journalEntry.findUnique({
       where: { id },
       include: {
         lines: {
           orderBy: { lineNumber: "asc" },
-          include: { account: { select: { code: true, name: true, type: true } } },
+          include: {
+            account: { select: { code: true, name: true, type: true, connectedRole: true } },
+            connectedCompany: { select: { name: true } },
+          },
         },
         reversedBy: { select: { id: true, number: true } },
         createdBy: { select: { name: true } },
@@ -42,8 +45,13 @@ export default async function JournalPage({ params }: PageProps) {
     }),
     prisma.ledgerAccount.findMany({
       where: { isArchived: false },
-      select: { id: true, code: true, name: true, type: true },
+      select: { id: true, code: true, name: true, type: true, connectedRole: true },
       orderBy: { code: "asc" },
+    }),
+    prisma.connectedCompany.findMany({
+      where: { isArchived: false },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
     }),
   ]);
 
@@ -96,6 +104,7 @@ export default async function JournalPage({ params }: PageProps) {
     <JournalDetailClient
       entry={detail}
       accounts={accounts}
+      companies={companies}
       canPost={hasPermission(session, "books:post")}
       receipts={receipts}
       currentUserId={session.user?.id ?? null}

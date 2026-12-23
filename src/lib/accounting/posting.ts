@@ -42,12 +42,12 @@ async function loadAccounts(tx: Tx, lines: JournalLineDraft[]): Promise<Map<stri
   const ids = [...new Set(lines.map((l) => l.accountId))];
   const accounts = await tx.ledgerAccount.findMany({
     where: { id: { in: ids } },
-    select: { id: true, code: true, name: true, isArchived: true, bankAccount: { select: { currency: true } } },
+    select: { id: true, code: true, name: true, isArchived: true, connectedRole: true, bankAccount: { select: { currency: true } } },
   });
   return new Map(
-    accounts.map(({ bankAccount, ...a }) => [
+    accounts.map(({ bankAccount, connectedRole, ...a }) => [
       a.id,
-      { ...a, currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
+      { ...a, perCompany: connectedRole !== null, currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
     ])
   );
 }
@@ -56,6 +56,21 @@ function throwIfProblems(problems: ReturnType<typeof validateJournal>, verb: str
   if (problems.length > 0) {
     throw new AccountingError("INVALID_JOURNAL", `Journal cannot be ${verb}`, 422, problems);
   }
+}
+
+/** A company that is not there is a problem on its line, not a database error. */
+async function checkCompanies(tx: Tx, lines: JournalLineDraft[]): Promise<void> {
+  const ids = [...new Set(lines.flatMap((l) => (l.connectedCompanyId ? [l.connectedCompanyId] : [])))];
+  if (ids.length === 0) return;
+  const known = new Set((await tx.connectedCompany.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((c) => c.id));
+  throwIfProblems(
+    lines.flatMap((l, i) =>
+      l.connectedCompanyId && !known.has(l.connectedCompanyId)
+        ? [{ code: "UNKNOWN_COMPANY" as const, message: "That connected company does not exist", line: i + 1 }]
+        : []
+    ),
+    "saved"
+  );
 }
 
 function lineRows(lines: JournalLineDraft[]) {
@@ -72,10 +87,11 @@ function lineRows(lines: JournalLineDraft[]) {
     currency: l.foreign?.currency ?? null,
     currencyAmount: l.foreign ? fromPence(l.foreign.amount) : null,
     exchangeRate: l.foreign ? fromRate(l.foreign.rate) : null,
+    connectedCompanyId: l.connectedCompanyId ?? null,
   }));
 }
 
-function toDrafts(lines: (ForeignColumns & { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null })[]): JournalLineDraft[] {
+function toDrafts(lines: (ForeignColumns & { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null; connectedCompanyId: string | null })[]): JournalLineDraft[] {
   return lines.map((l) => ({
     accountId: l.accountId,
     debit: toPence(l.debit),
@@ -87,6 +103,7 @@ function toDrafts(lines: (ForeignColumns & { accountId: string; debit: Prisma.De
     // A reversal carries the codes too, so a voided sale nets out on the return.
     vatCode: l.vatCode,
     foreign: readForeign(l),
+    connectedCompanyId: l.connectedCompanyId,
   }));
 }
 
@@ -102,6 +119,7 @@ export async function createDraftJournal(tx: Tx, input: JournalInput, actor: Aud
     validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
     "saved"
   );
+  await checkCompanies(tx, input.lines);
 
   const entry = await tx.journalEntry.create({
     data: {
@@ -136,6 +154,7 @@ export async function updateDraftJournal(tx: Tx, id: string, input: JournalInput
     validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
     "saved"
   );
+  await checkCompanies(tx, input.lines);
 
   await tx.journalLine.deleteMany({ where: { entryId: id } });
   const updated = await tx.journalEntry.update({

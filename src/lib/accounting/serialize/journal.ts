@@ -22,6 +22,8 @@ export interface SerializedLine {
   projectId: string | null;
   phaseId: string | null;
   milestoneId: string | null;
+  connectedCompanyId: string | null;
+  connectedCompanyName?: string;
 }
 
 interface LineRow extends ForeignColumns {
@@ -35,6 +37,8 @@ interface LineRow extends ForeignColumns {
   phaseId: string | null;
   milestoneId: string | null;
   account?: { code: string; name: string } | null;
+  connectedCompanyId?: string | null;
+  connectedCompany?: { name: string } | null;
 }
 
 export function serializeLine(line: LineRow): SerializedLine {
@@ -54,6 +58,8 @@ export function serializeLine(line: LineRow): SerializedLine {
     projectId: line.projectId,
     phaseId: line.phaseId,
     milestoneId: line.milestoneId,
+    connectedCompanyId: line.connectedCompanyId ?? null,
+    connectedCompanyName: line.connectedCompany?.name,
   };
 }
 

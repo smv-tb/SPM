@@ -17,6 +17,8 @@ export interface BooksAccount {
   code: string;
   name: string;
   type: AccountType;
+  /** Set on the accounts kept company by company: each line says which. */
+  connectedRole?: string | null;
 }
 
 export interface JournalLineValue {
@@ -26,6 +28,7 @@ export interface JournalLineValue {
   credit: string;
   /** What the line was in another currency; null on an ordinary sterling line. */
   foreign: ForeignValue | null;
+  connectedCompanyId: string;
 }
 
 export interface ForeignValue {
@@ -49,11 +52,13 @@ export interface ExistingJournal {
     /** Integer minor units, signed like debit − credit. */
     currencyAmount: number | null;
     exchangeRate: string | null;
+    connectedCompanyId?: string | null;
   }[];
 }
 
 interface Props {
   accounts: BooksAccount[];
+  companies?: { id: string; name: string }[];
   entry?: ExistingJournal | null;
   onSaved: () => void;
   onCancel: () => void;
@@ -65,7 +70,7 @@ interface Problem {
   line?: number;
 }
 
-const emptyLine = (): JournalLineValue => ({ accountId: "", description: "", debit: "", credit: "", foreign: null });
+const emptyLine = (): JournalLineValue => ({ accountId: "", description: "", debit: "", credit: "", foreign: null, connectedCompanyId: "" });
 
 /** The line with its sterling side worked out from the foreign amount, once both figures can be read. */
 function withForeign(line: JournalLineValue, foreign: ForeignValue): JournalLineValue {
@@ -94,7 +99,7 @@ function safePence(value: string): number {
   }
 }
 
-export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
+export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel }: Props) {
   const [date, setDate] = useState(entry?.date ?? calendarDateKey());
   const [memo, setMemo] = useState(entry?.memo ?? "");
   const [reference, setReference] = useState(entry?.reference ?? "");
@@ -114,6 +119,7 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                   side: l.credit ? "credit" : "debit",
                 }
               : null,
+          connectedCompanyId: l.connectedCompanyId ?? "",
         }))
       : [emptyLine(), emptyLine()]
   );
@@ -133,6 +139,9 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
     for (const account of accounts) groups.get(account.type)?.push(account);
     return groups;
   }, [accounts]);
+
+  const perCompany = (line: JournalLineValue) =>
+    accounts.some((a) => a.id === line.accountId && a.connectedRole);
 
   function setLine(index: number, patch: Partial<JournalLineValue>) {
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
@@ -181,6 +190,7 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
           ...(l.foreign
             ? { currency: l.foreign.currency, currencyAmount: l.foreign.amount.trim(), exchangeRate: l.foreign.rate.trim() }
             : {}),
+          ...(l.connectedCompanyId ? { connectedCompanyId: l.connectedCompanyId } : {}),
         })),
     };
 
@@ -291,6 +301,21 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                       </optgroup>
                     ))}
                   </Select>
+                  {(perCompany(line) || line.connectedCompanyId) && (
+                    <Select
+                      aria-label={`Connected company for line ${i + 1}`}
+                      className="mt-1"
+                      value={line.connectedCompanyId}
+                      onChange={(e) => setLine(i, { connectedCompanyId: e.target.value })}
+                    >
+                      <option value="">{perCompany(line) ? "With which company?" : "No connected company"}</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   {lineProblems(i).map((p, n) => (
                     <p key={n} className="text-xs text-red-600 mt-1">
                       {p.message}

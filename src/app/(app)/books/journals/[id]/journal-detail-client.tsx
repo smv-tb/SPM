@@ -45,6 +45,8 @@ export interface JournalDetail {
     currency: string | null;
     currencyAmount: number | null;
     exchangeRate: string | null;
+    connectedCompanyId: string | null;
+    connectedCompanyName?: string;
   }[];
 }
 
@@ -59,12 +61,13 @@ export interface JournalReceipts {
 interface Props {
   entry: JournalDetail;
   accounts: BooksAccount[];
+  companies: { id: string; name: string }[];
   canPost: boolean;
   receipts: JournalReceipts;
   currentUserId: string | null;
 }
 
-export function JournalDetailClient({ entry, accounts, canPost, receipts, currentUserId }: Props) {
+export function JournalDetailClient({ entry, accounts, companies, canPost, receipts, currentUserId }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [reversing, setReversing] = useState(false);
@@ -184,6 +187,9 @@ export function JournalDetailClient({ entry, accounts, canPost, receipts, curren
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">
                       {line.description ?? "—"}
+                      {line.connectedCompanyName && (
+                        <span className="block text-xs">With {line.connectedCompanyName}</span>
+                      )}
                       {line.currency && line.currencyAmount !== null && line.exchangeRate && (
                         <span className="block text-xs tabular-nums">
                           {formatMoney(Math.abs(line.currencyAmount), line.currency)} at{" "}
@@ -268,6 +274,7 @@ export function JournalDetailClient({ entry, accounts, canPost, receipts, curren
           </DialogHeader>
           <JournalForm
             accounts={accounts}
+            companies={companies}
             entry={entry}
             onCancel={() => setEditing(false)}
             onSaved={() => {

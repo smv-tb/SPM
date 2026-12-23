@@ -27,10 +27,12 @@ export default async function ReconcilePage({ params }: { params: Promise<{ id: 
     reconcileView(prisma, id),
     // Where a line with nothing in the books can be posted: any live account
     // but trade debtors (customers go through invoices), this bank itself, and
-    // our accounts in another currency (those are transfers).
+    // our accounts in another currency (those are transfers), and the ones for
+    // connected companies (those have a form of their own).
     prisma.ledgerAccount.findMany({
       where: {
         isArchived: false,
+        connectedRole: null,
         id: { not: account.ledgerAccountId },
         code: { not: SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS },
         NOT: acrossCurrencies(account.currency),

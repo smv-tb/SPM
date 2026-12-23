@@ -239,6 +239,8 @@ model LedgerAccount {
   isSystem    Boolean           @default(false)
   /// Accounts with postings are archived, never deleted.
   isArchived  Boolean           @default(false)
+  /// One of the accounts for connected companies: every line on it names one. Fixed (trigger).
+  connectedRole ConnectedAccountRole? @unique
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
@@ -341,7 +343,10 @@ model JournalLine {
   projectId   String?
   phaseId     String?
   milestoneId String?
+  /// The connected company this was with. Required on an account with a `connectedRole` (trigger).
+  connectedCompanyId String?
 
+  connectedCompany ConnectedCompany? @relation(fields: [connectedCompanyId], references: [id], onDelete: Restrict)
   entry      JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
   account    LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
   reconciled ReconciledJournalLine?
@@ -354,7 +359,49 @@ model JournalLine {
   @@index([accountId])
   @@index([projectId])
   @@index([phaseId])
+  @@index([connectedCompanyId])
   @@map("journal_lines")
+}
+
+enum ConnectedRelationship {
+  /// We own it, wholly or in part.
+  SUBSIDIARY
+  /// It owns us.
+  PARENT
+  /// The same people own both.
+  COMMON_OWNER
+}
+
+enum ConnectedAccountRole {
+  INVESTMENT
+  OWED_BY
+  OWED_TO
+}
+
+/// A company connected to this one: a separate legal person with books of its
+/// own. What it owes is read from the journal lines that name it, never stored.
+model ConnectedCompany {
+  id                 String                @id @default(uuid())
+  /// Unique ignoring case (index in the migration).
+  name               String
+  country            String
+  registrationNumber String?
+  relationship       ConnectedRelationship
+  /// Of its shares, by us (or of ours, by a parent). Required for a subsidiary (CHECK).
+  percentHeld        Decimal?              @db.Decimal(5, 2)
+  connectedFrom      DateTime?             @db.Date
+  connectedTo        DateTime?             @db.Date
+  /// Set when it is also a customer or supplier.
+  contactId          String?               @unique
+  notes              String?
+  isArchived         Boolean               @default(false)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  contact Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  lines   JournalLine[]
+
+  @@map("connected_companies")
 }
 
 /// The rate last used for a currency on a day, offered (never applied silently)
@@ -503,6 +550,7 @@ model Contact {
   customerPayments CustomerPayment[]
   bills            Bill[]
   supplierPayments SupplierPayment[]
+  connectedCompany ConnectedCompany?
 
   @@index([type])
   @@index([name])

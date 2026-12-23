@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
 import { accountNumberProblem } from "@/lib/accounting/account-details";
+import { MONEY_KINDS, RELATIONSHIPS } from "@/lib/accounting/connected-company";
 import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
 import {
   AMOUNT_SIGNS,
@@ -10,6 +11,7 @@ import {
   NUMBER_FORMATS,
   STATEMENT_FIELDS,
 } from "@/lib/accounting/statement-import";
+import { partialUpdate } from "./_helpers";
 
 /**
  * Request shapes for the books API.
@@ -64,6 +66,8 @@ export const journalLineSchema = z.object({
   projectId: z.string().min(1).nullable().optional(),
   phaseId: z.string().min(1).nullable().optional(),
   milestoneId: z.string().min(1).nullable().optional(),
+  /** The connected company it was with; needed on the accounts kept company by company. */
+  connectedCompanyId: z.string().uuid("Invalid company").nullable().optional(),
 });
 
 export const journalSchema = z.object({
@@ -450,7 +454,33 @@ export const reconcileCreateSchema = z.object({
   /** Foreign units per £1: needed on an account in another currency, refused on a sterling one. */
   exchangeRate: amount.nullable().optional(),
   rateSource: z.string().trim().max(100).nullable().optional(),
+  /** The line names a connected company, and someone has said it is not money with it. */
+  notConnected: z.boolean().optional(),
 });
+
+/** A statement line that is money with a connected company, and what it was. */
+export const reconcileConnectedSchema = z.object({
+  statementLineId: z.string().uuid("Invalid statement line"),
+  companyId: z.string().uuid("Choose the company"),
+  kind: z.enum(MONEY_KINDS),
+  memo: z.string().max(300).nullable().optional(),
+  exchangeRate: amount.nullable().optional(),
+  rateSource: z.string().trim().max(100).nullable().optional(),
+});
+
+export const connectedCompanySchema = z.object({
+  name: z.string().trim().min(1, "Give the company's name").max(200),
+  country: z.string().trim().min(1, "Give the country it is registered in").max(100),
+  registrationNumber: z.string().trim().max(50).nullable().optional(),
+  relationship: z.enum(RELATIONSHIPS),
+  /** Up to two decimal places. */
+  percentHeld: amount.nullable().optional(),
+  connectedFrom: dateOnly.nullable().optional(),
+  connectedTo: dateOnly.nullable().optional(),
+  contactId: z.string().uuid("Invalid contact").nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+});
+export const connectedCompanyUpdateSchema = partialUpdate(connectedCompanySchema.extend({ isArchived: z.boolean() }));
 
 /** The other side of a transfer: its line on that statement, or its amount in that account's currency. */
 export const reconcileTransferSchema = z.object({

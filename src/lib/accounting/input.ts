@@ -47,6 +47,7 @@ export function toLineDrafts(lines: JournalLineInput[]): JournalLineDraft[] {
       projectId: line.projectId ?? null,
       phaseId: line.phaseId ?? null,
       milestoneId: line.milestoneId ?? null,
+      ...(line.connectedCompanyId ? { connectedCompanyId: line.connectedCompanyId } : {}),
     };
   });
 

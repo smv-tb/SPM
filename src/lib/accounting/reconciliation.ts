@@ -1,8 +1,10 @@
 import { Prisma } from "@prisma/client";
-import { MoneyError, fromPence, sumPence, toPence, type Pence } from "@/lib/money";
+import { MoneyError, formatPence, fromPence, sumPence, toPence, type Pence } from "@/lib/money";
 import { BASE_CURRENCY, formatMoney, rateBetween, toSterling, type RateMicros } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
+import { KIND_RULES, companyNamedIn, type MoneyKind, type Relationship } from "./connected-company";
+import { companiesByName, companyBalances, lockConnectedCompany } from "./connected-companies";
 import { isOnOrBeforeLockDate, ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
 import { offeredRates, rememberRate, type RateOffer } from "./exchange-rates";
@@ -59,6 +61,7 @@ type Reader = Pick<
   | "bill"
   | "billPaymentAllocation"
   | "exchangeRate"
+  | "connectedCompany"
 >;
 
 async function loadAccount(db: Pick<Tx, "bankAccount">, bankAccountId: string) {
@@ -154,6 +157,8 @@ export async function loadLearning(
     db.ledgerAccount.findMany({
       where: {
         isArchived: false,
+        // Kept company by company: posting there needs to say what the money was.
+        connectedRole: null,
         id: { not: ledgerAccountId },
         code: { notIn: [SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS, SYSTEM_ACCOUNT_CODES.TRADE_CREDITORS] },
         NOT: acrossCurrencies(currency),
@@ -197,7 +202,14 @@ export interface ReconcileView {
   /** On a foreign account, the rates used before, newest first, to offer when posting. */
   rates: RateOffer[];
   transferAccounts: TransferAccount[];
-  lines: (StatementLineIn & { type: string | null; balance: Pence | null })[];
+  /** Companies connected to ours, for a line that is money with one of them. */
+  connectedCompanies: { id: string; name: string; relationship: Relationship }[];
+  lines: (StatementLineIn & {
+    type: string | null;
+    balance: Pence | null;
+    /** A connected company its description seems to name. */
+    connectedCompany: { id: string; name: string } | null;
+  })[];
   suggestions: Suggestion[];
   /** Invoices still owed, so money in can be tagged to them by hand. Oldest first. */
   openInvoices: { id: string; number: string; contactId: string; contactName: string; amountDue: Pence; issueDate: string }[];
@@ -212,7 +224,7 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
   const account = await loadAccount(db, bankAccountId);
   const { currency } = account;
   const foreign = currency !== BASE_CURRENCY;
-  const [statement, book, invoices, bills, learning, rates, transferAccounts] = await Promise.all([
+  const [statement, book, invoices, bills, learning, rates, transferAccounts, companies] = await Promise.all([
     db.statementLine.findMany({
       where: { bankAccountId, reconciledAt: null },
       orderBy: [{ date: "asc" }, { sequence: "asc" }],
@@ -244,18 +256,23 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
             lines: { where: { reconciledAt: null }, orderBy: [{ date: "desc" }, { sequence: "desc" }], take: 200 },
           },
         }),
+    companiesByName(db),
   ]);
   const settled = (await settledByInvoice(db, invoices.map((i) => i.id))).settled;
   const paidBills = await settledByBill(db, bills.map((b) => b.id));
 
-  const lines = statement.map((l) => ({
-    id: l.id,
-    date: ledgerDateKey(l.date),
-    amount: toPence(l.amount),
-    description: l.description,
-    type: l.type,
-    balance: l.balance === null ? null : toPence(l.balance),
-  }));
+  const lines = statement.map((l) => {
+    const named = companyNamedIn(l.description, companies);
+    return {
+      id: l.id,
+      date: ledgerDateKey(l.date),
+      amount: toPence(l.amount),
+      description: l.description,
+      type: l.type,
+      balance: l.balance === null ? null : toPence(l.balance),
+      connectedCompany: named && { id: named.id, name: named.name },
+    };
+  });
   const books: BookLineIn[] = book.map((l) => ({
     journalLineId: l.id,
     date: ledgerDateKey(l.entry.date),
@@ -285,14 +302,17 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
     .filter((b) => b.amountDue > 0)
     .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.contactName.localeCompare(b.contactName));
 
+  const connected = new Set(lines.filter((l) => l.connectedCompany).map((l) => l.id));
   const suggestions = suggestMatches(lines, books, open, owed, learning).map((s) =>
     // Posting needs a rate, and the rate is a person's to give: a habit fills
-    // in the account on a foreign line but is never applied on its own.
-    foreign && s.auto?.kind === "CREATE" ? { ...s, auto: null } : s
+    // in the account on a foreign line but is never applied on its own. Nor on
+    // a line naming a connected company, which may be a loan and not a cost.
+    (foreign || connected.has(s.statementLineId)) && s.auto?.kind === "CREATE" ? { ...s, auto: null } : s
   );
   return {
     currency,
     rates,
+    connectedCompanies: companies.map(({ id, name, relationship }) => ({ id, name, relationship })),
     transferAccounts: transferAccounts.map((a) => ({
       bankAccountId: a.id,
       name: a.name,
@@ -638,7 +658,9 @@ async function postFromStatement(tx: Tx, input: Parameters<typeof postNewJournal
  * reconciles it. Money out debits the account, money in credits it. Trade
  * debtors and trade creditors are refused (use an invoice or a bill and its
  * payment, so the customer's or supplier's account stays right), and so is
- * the bank's own account.
+ * the bank's own account. So are the accounts kept for connected companies, and
+ * a line that names one until someone says it is something else
+ * (`reconcileWithConnectedCompany` records those).
  *
  * On a foreign account the line is converted at `exchangeRate`, which must be
  * given, and both sides keep the foreign amount beside the sterling.
@@ -654,6 +676,8 @@ export async function createAndReconcile(
     exchangeRate?: RateMicros | null;
     rateSource?: string | null;
     method?: "MANUAL" | "AUTO";
+    /** Someone has said this is not money with the connected company the line names. */
+    notConnected?: boolean;
   },
   actor: AuditActor
 ) {
@@ -684,6 +708,24 @@ export async function createAndReconcile(
     );
   }
 
+  if (target.connectedRole) {
+    throw new AccountingError(
+      "USE_CONNECTED",
+      `${target.code} ${target.name} is kept company by company: record this as money with a connected company`,
+      422
+    );
+  }
+  if (!input.notConnected) {
+    const named = companyNamedIn(line.description, await companiesByName(tx));
+    if (named) {
+      throw new AccountingError(
+        "LOOKS_CONNECTED",
+        `This looks like money with ${named.name}, a connected company. Record it as a loan or shares, or say it is something else`,
+        409
+      );
+    }
+  }
+
   if (target.bankAccount && (account.currency !== BASE_CURRENCY || target.bankAccount.currency !== BASE_CURRENCY)) {
     throw new AccountingError(
       "USE_TRANSFER",
@@ -692,6 +734,88 @@ export async function createAndReconcile(
     );
   }
 
+  return postLine(tx, account, line, target.id, null, input, actor);
+}
+
+/**
+ * Records a statement line as money with a connected company, for what it was:
+ * a loan either way, one being repaid, shares, or a dividend. The other side
+ * goes to that company on the account the kind belongs to, so its balance is
+ * right the moment this is posted. A repayment cannot be more than is owed.
+ */
+export async function reconcileWithConnectedCompany(
+  tx: Tx,
+  input: {
+    bankAccountId: string;
+    statementLineId: string;
+    companyId: string;
+    kind: MoneyKind;
+    memo?: string | null;
+    exchangeRate?: RateMicros | null;
+    rateSource?: string | null;
+  },
+  actor: AuditActor
+) {
+  await lockAccount(tx, input.bankAccountId);
+  const account = await loadAccount(tx, input.bankAccountId);
+  if (account.kind !== "BANK") {
+    throw new AccountingError("NOT_A_BANK", "Loans and shares are recorded from a bank account, not a card", 422);
+  }
+  const line = await openLine(tx, account.id, input.statementLineId);
+  const company = await lockConnectedCompany(tx, input.companyId);
+  if (company.isArchived) throw new AccountingError("ARCHIVED", `${company.name} is archived`, 409);
+
+  const rule = KIND_RULES[input.kind];
+  if ((toPence(line.amount) < 0 ? "OUT" : "IN") !== rule.direction) {
+    throw new AccountingError(
+      "WRONG_DIRECTION",
+      `"${rule.label}" is money ${rule.direction === "OUT" ? "going out" : "coming in"}, and this line is not`,
+      422
+    );
+  }
+  if (rule.ownedOnly && company.relationship !== "SUBSIDIARY") {
+    throw new AccountingError("NOT_OWNED", `We do not own ${company.name}, so this cannot be shares or a dividend`, 422);
+  }
+
+  const target = await tx.ledgerAccount.findUnique({
+    where: rule.role ? { connectedRole: rule.role } : { code: DIVIDEND_ACCOUNT },
+  });
+  if (!target || target.isArchived || (!rule.role && target.type !== "INCOME")) {
+    throw new AccountingError(
+      "UNKNOWN_ACCOUNT",
+      rule.role ? "The accounts for connected companies are missing" : `A dividend goes to ${DIVIDEND_ACCOUNT}, which must be a live income account`,
+      422
+    );
+  }
+
+  const owed = rule.repays ? await companyBalances(tx, company.id) : null;
+  const result = await postLine(tx, account, line, target.id, company.id, input, actor);
+  if (owed) {
+    const before = rule.role === "OWED_BY" ? owed.owedToUs : owed.owedByUs;
+    if (result.sterling > before) {
+      throw new AccountingError(
+        "MORE_THAN_OWED",
+        `The books say ${rule.role === "OWED_BY" ? `${company.name} owes us` : `we owe ${company.name}`} ${formatPence(Math.max(before, 0))}, less than this ${formatPence(result.sterling)}. ` +
+          "If some of it is interest or something else, post it as a journal and match that",
+        422
+      );
+    }
+  }
+  return result;
+}
+
+const DIVIDEND_ACCOUNT = "4100";
+
+/** Posts a statement line against one account, on the statement date and at a rate if foreign, and matches it. */
+async function postLine(
+  tx: Tx,
+  account: Awaited<ReturnType<typeof loadAccount>>,
+  line: Awaited<ReturnType<typeof openLine>>,
+  targetId: string,
+  connectedCompanyId: string | null,
+  input: { memo?: string | null; exchangeRate?: RateMicros | null; rateSource?: string | null; method?: "MANUAL" | "AUTO" },
+  actor: AuditActor
+) {
   const amount = toPence(line.amount);
   const size = Math.abs(amount);
   let sterling: Pence = size;
@@ -712,8 +836,10 @@ export async function createAndReconcile(
     throw new AccountingError("NOT_FOREIGN", `${account.name} is in sterling, so there is no exchange rate to give`, 422);
   }
 
-  const debited = amount < 0 ? target.id : account.ledgerAccountId;
-  const credited = amount < 0 ? account.ledgerAccountId : target.id;
+  const debited = amount < 0 ? targetId : account.ledgerAccountId;
+  const credited = amount < 0 ? account.ledgerAccountId : targetId;
+  // On the line that is with the company, not the one that is our bank.
+  const withCompany = (accountId: string) => (accountId === targetId ? { connectedCompanyId } : {});
   const journal = await postFromStatement(
     tx,
     {
@@ -723,13 +849,14 @@ export async function createAndReconcile(
       sourceType: "SYSTEM",
       sourceId: await statementSourceId(tx, [line.id]),
       lines: [
-        { accountId: debited, debit: sterling, credit: 0, description: line.description, foreign },
+        { accountId: debited, debit: sterling, credit: 0, description: line.description, foreign, ...withCompany(debited) },
         {
           accountId: credited,
           debit: 0,
           credit: sterling,
           description: line.description,
           foreign: foreign && { ...foreign, amount: -foreign.amount },
+          ...withCompany(credited),
         },
       ],
     },
@@ -751,7 +878,7 @@ export async function createAndReconcile(
     { bankAccountId: account.id, statementLineIds: [line.id], journalLineIds: [bankLine.id], method: input.method },
     actor
   );
-  return { reconciliation, journalEntryId: journal.id };
+  return { reconciliation, journalEntryId: journal.id, sterling };
 }
 
 async function openLine(tx: Tx, bankAccountId: string, id: string) {

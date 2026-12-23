@@ -17,6 +17,7 @@ import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
 import type { ReconcileView } from "@/lib/accounting/reconciliation";
 import type { Candidate, Confidence } from "@/lib/accounting/reconcile-match";
+import { ConnectedMoneyForm } from "@/components/books/ConnectedMoneyForm";
 import { TransferForm } from "@/components/books/TransferForm";
 import { RECEIPT_ACCEPT, uploadReceipt } from "@/components/books/ReceiptsPanel";
 import { CheckCircle2, Paperclip, Wand2 } from "lucide-react";
@@ -66,6 +67,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
   const [chosen, setChosen] = useState<Record<string, number>>({});
   const [creating, setCreating] = useState<Record<string, Creating | undefined>>({});
   const [transferring, setTransferring] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
   const [paying, setPaying] = useState<Record<string, { contactId: string; ids: string[] } | undefined>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
@@ -77,6 +79,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
   function startCreating(line: { id: string; date: string }, accountId = "") {
     const offer = view.rates.find((r) => r.date <= line.date);
     setTransferring(null);
+    setConnecting(null);
     setCreating({
       ...creating,
       [line.id]: {
@@ -117,10 +120,10 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
     return payload;
   }
 
-  async function accept(line: { id: string; date: string }, c: Candidate) {
+  async function accept(line: { id: string; date: string; connectedCompany: object | null }, c: Candidate) {
     const lineId = line.id;
-    if (c.kind === "CREATE" && foreign) {
-      // The account is known, the rate is not: that is for a person to check.
+    if (c.kind === "CREATE" && (foreign || line.connectedCompany)) {
+      // The account is known, the rate is not, or whether this is a loan: that is for a person to check.
       startCreating(line, c.accountId);
     } else if (c.kind === "CREATE") {
       await send(
@@ -147,13 +150,15 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
   }
 
   /** Posts the line to an account and matches it, then attaches the receipt chosen with it, if any. */
-  async function postAndMatch(lineId: string, create: Creating) {
+  async function postAndMatch(lineId: string, create: Creating, notConnected: boolean) {
     const result = await send(`${base}/create`, {
       method: "POST",
       body: JSON.stringify({
         statementLineId: lineId,
         accountId: create.accountId,
         memo: create.memo.trim() || null,
+        // The note beside the button has said it looks like money with a connected company.
+        ...(notConnected ? { notConnected } : {}),
         ...(foreign ? { exchangeRate: create.rate.trim(), rateSource: create.rateSource.trim() } : {}),
       }),
     });
@@ -287,6 +292,14 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                       </p>
                     </div>
 
+                    {line.connectedCompany && (
+                      <p className="text-sm text-amber-700">
+                        This looks like money with {line.connectedCompany.name}, a connected company. Say whether it was a
+                        loan, shares or a payment for something: a loan or shares must not be counted as{" "}
+                        {moneyIn ? "income" : "a cost"}.
+                      </p>
+                    )}
+
                     {pick ? (
                       <div className="rounded-lg border border-border p-3 flex flex-wrap items-center justify-between gap-3 text-sm">
                         <div className="space-y-1">
@@ -322,7 +335,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                           )}
                           {canReconcile && (
                             <Button size="sm" disabled={busy} onClick={() => accept(line, pick)}>
-                              {pick.kind === "CREATE" && foreign ? "Check and post…" : "Match"}
+                              {pick.kind === "CREATE" && (foreign || line.connectedCompany) ? "Check and post…" : "Match"}
                             </Button>
                           )}
                         </div>
@@ -331,7 +344,7 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                       <p className="text-sm text-muted-foreground">Nothing in the books matches this yet.</p>
                     )}
 
-                    {canReconcile && line.amount !== 0 && contacts.length > 0 && !create && transferring !== line.id &&
+                    {canReconcile && line.amount !== 0 && contacts.length > 0 && !create && transferring !== line.id && connecting !== line.id &&
                       (pay ? (
                         <div className="rounded-lg border border-border p-3 space-y-2 text-sm">
                           <Select
@@ -472,13 +485,29 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                               }
                             />
                           </label>
-                          <Button size="sm" disabled={busy || !create.accountId || (foreign && (!sterlingAt(line.amount, create.rate) || !create.rateSource.trim()))} onClick={() => postAndMatch(line.id, create)}>
+                          <Button size="sm" disabled={busy || !create.accountId || (foreign && (!sterlingAt(line.amount, create.rate) || !create.rateSource.trim()))} onClick={() => postAndMatch(line.id, create, line.connectedCompany !== null)}>
                             Post and match
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setCreating({ ...creating, [line.id]: undefined })}>
                             Cancel
                           </Button>
                         </div>
+                      ) : connecting === line.id ? (
+                        <ConnectedMoneyForm
+                          line={line}
+                          currency={view.currency}
+                          companies={view.connectedCompanies}
+                          rate={view.rates.find((r) => r.date <= line.date) ?? null}
+                          busy={busy}
+                          onCancel={() => setConnecting(null)}
+                          onSubmit={(body) =>
+                            send(
+                              `${base}/connected`,
+                              { method: "POST", body: JSON.stringify({ statementLineId: line.id, ...body }) },
+                              "Recorded and matched."
+                            ).then((ok) => ok && setConnecting(null))
+                          }
+                        />
                       ) : transferring === line.id ? (
                         <TransferForm
                           line={line}
@@ -496,6 +525,18 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                         />
                       ) : (
                         <div className="flex flex-wrap gap-2">
+                          {view.connectedCompanies.length > 0 && account.kind === "BANK" && line.amount !== 0 && !pay && (
+                            <Button
+                              variant={line.connectedCompany ? "outline" : "ghost"}
+                              size="sm"
+                              onClick={() => {
+                                setTransferring(null);
+                                setConnecting(line.id);
+                              }}
+                            >
+                              Money with a connected company…
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -510,7 +551,10 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                                 : "Receive money…"}
                           </Button>
                           {view.transferAccounts.length > 0 && !pay && (
-                            <Button variant="ghost" size="sm" onClick={() => setTransferring(line.id)}>
+                            <Button variant="ghost" size="sm" onClick={() => {
+                              setConnecting(null);
+                              setTransferring(line.id);
+                            }}>
                               {foreign
                                 ? "Transfer with a sterling account…"
                                 : `Transfer ${moneyIn ? "from" : "to"} a foreign account…`}
@@ -528,6 +572,12 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
                             ? ` Last used for ${formatDate(offer.date)}: check it is still right.`
                             : "";
                         })()}
+                      </p>
+                    )}
+                    {canReconcile && create && line.connectedCompany && (
+                      <p className="text-xs text-amber-700">
+                        Post it here only if it is not a loan or shares. Otherwise cancel and choose &ldquo;Money with a
+                        connected company&rdquo;.
                       </p>
                     )}
                     {canReconcile && contacts.length > 0 && create && (

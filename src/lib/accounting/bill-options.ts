@@ -11,7 +11,7 @@ export async function loadBillFormOptions(): Promise<{ suppliers: BillSupplier[]
       select: { id: true, name: true, paymentTermsDays: true },
     }),
     prisma.ledgerAccount.findMany({
-      where: { isArchived: false, type: { in: ["EXPENSE", "ASSET"] } },
+      where: { isArchived: false, connectedRole: null, type: { in: ["EXPENSE", "ASSET"] } },
       orderBy: { code: "asc" },
       select: { id: true, code: true, name: true, type: true },
     }),

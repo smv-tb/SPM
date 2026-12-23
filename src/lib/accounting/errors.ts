@@ -11,7 +11,9 @@ export type JournalProblemCode =
   | "UNSUPPORTED_CURRENCY"
   | "INVALID_RATE"
   | "RATE_MISMATCH"
-  | "ACCOUNT_CURRENCY";
+  | "ACCOUNT_CURRENCY"
+  | "COMPANY_NEEDED"
+  | "UNKNOWN_COMPANY";
 
 /** A broken rule, reported per document line where it belongs to one. */
 export interface RuleProblem {

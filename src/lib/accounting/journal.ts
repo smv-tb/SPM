@@ -30,6 +30,8 @@ export interface JournalLineDraft {
   vatCode?: string | null;
   /** Absent on an ordinary sterling line. */
   foreign?: ForeignAmount | null;
+  /** The connected company it was with. */
+  connectedCompanyId?: string | null;
 }
 
 export interface AccountRef {
@@ -39,6 +41,8 @@ export interface AccountRef {
   isArchived: boolean;
   /** Set when this is a bank account kept in another currency. */
   currency?: string | null;
+  /** One of the accounts for connected companies: each line must say which. */
+  perCompany?: boolean;
 }
 
 export interface JournalValidationContext {
@@ -103,6 +107,12 @@ export function validateJournal(
       problems.push({
         code: "ACCOUNT_CURRENCY",
         message: `${account.code} ${account.name} is kept in ${account.currency}: give the amount in ${account.currency} and the exchange rate`,
+        line,
+      });
+    } else if (account.perCompany && !l.connectedCompanyId) {
+      problems.push({
+        code: "COMPANY_NEEDED",
+        message: `Say which connected company this is with: ${account.code} ${account.name} is kept company by company`,
         line,
       });
     } else if (account.isArchived) {

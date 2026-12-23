@@ -57,6 +57,23 @@ function fillBalanced(amount = "49.99") {
   set("Credit for line 2", amount);
 }
 
+describe("JournalForm on an account kept company by company", () => {
+  it("asks which company, and sends it", async () => {
+    renderForm({
+      accounts: [...accounts, { id: "a-loan", code: "1310", name: "Owed by connected companies", type: "ASSET", connectedRole: "OWED_BY" }],
+      companies: [{ id: "acme", name: "Acme Overseas Ltd" }],
+    });
+    fillBalanced();
+    expect(screen.queryByLabelText("Connected company for line 1")).toBeNull();
+    set("Account for line 1", "a-loan");
+    set("Connected company for line 1", "acme");
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body.lines[0].connectedCompanyId).toBe("acme");
+    expect(calls[0]!.body.lines[1]).not.toHaveProperty("connectedCompanyId");
+  });
+});
+
 describe("JournalForm totals", () => {
   it("starts with two empty lines and zero totals", () => {
     renderForm();

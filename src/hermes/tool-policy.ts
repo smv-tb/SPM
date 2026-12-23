@@ -105,6 +105,7 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   reconciliation_with_invoices: "commit",
   reconciliation_create_and_reconcile: "commit",
   reconciliation_transfer: "commit",
+  reconciliation_with_connected_company: "commit",
   reconciliation_auto: "commit",
   reconciliation_unreconcile: "delete",
 };
@@ -122,6 +123,7 @@ export const BOOKS_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "reconciliation_with_invoices",
   "reconciliation_create_and_reconcile",
   "reconciliation_transfer",
+  "reconciliation_with_connected_company",
   "reconciliation_auto",
   "reconciliation_unreconcile",
 ]);

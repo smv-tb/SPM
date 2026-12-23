@@ -31,12 +31,13 @@ export interface JournalRow {
 interface Props {
   initialEntries: JournalRow[];
   accounts: BooksAccount[];
+  companies: { id: string; name: string }[];
   canPost: boolean;
   filters: { status: string; from: string; to: string };
   pagination: { page: number; pageSize: number; total: number };
 }
 
-export function JournalsClient({ initialEntries, accounts, canPost, filters, pagination }: Props) {
+export function JournalsClient({ initialEntries, accounts, companies, canPost, filters, pagination }: Props) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [paidPersonally, setPaidPersonally] = useState(false);
@@ -269,6 +270,7 @@ export function JournalsClient({ initialEntries, accounts, canPost, filters, pag
           </DialogHeader>
           <JournalForm
             accounts={accounts}
+            companies={companies}
             onCancel={() => setCreating(false)}
             onSaved={() => {
               setCreating(false);

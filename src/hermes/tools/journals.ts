@@ -23,7 +23,7 @@ import { BOOKS_WRITES_DISABLED_CODE, BOOKS_WRITES_DISABLED_MESSAGE, booksWritesA
 const entryInclude = {
   lines: {
     orderBy: { lineNumber: "asc" },
-    include: { account: { select: { code: true, name: true } } },
+    include: { account: { select: { code: true, name: true } }, connectedCompany: { select: { name: true } } },
   },
   reversedBy: { select: { id: true, number: true } },
 } satisfies Prisma.JournalEntryInclude;
@@ -135,6 +135,7 @@ export function registerJournalTools(
               projectId: { type: "string", description: "Optional tracking dimension" },
               phaseId: { type: "string", description: "Optional tracking dimension" },
               milestoneId: { type: "string", description: "Optional tracking dimension" },
+              connectedCompanyId: { type: "string", description: "The connected company (subsidiary, parent or one with the same owner) the line is with, from `connectedCompanies` in reconciliation_view. Required on the accounts kept company by company: investments in, owed by and owed to connected companies" },
             },
           },
         },

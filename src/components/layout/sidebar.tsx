@@ -29,6 +29,7 @@ import {
   FolderKanban,
   Search,
   Building2,
+  Network,
 } from "lucide-react";
 import { activeItemId, areaForPath, navForRole } from "@/lib/navigation";
 import { ProjectSwitcher } from "@/components/layout/project-switcher";
@@ -48,6 +49,7 @@ const ICONS: Record<string, React.ElementType> = {
   bank: Landmark,
   "books-reports": LineChart,
   shares: PieChart,
+  connected: Network,
 };
 
 /** One icon per area in the switcher. */

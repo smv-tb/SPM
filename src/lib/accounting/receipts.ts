@@ -28,7 +28,7 @@ export type JournalDocument = "invoice" | "credit note" | "customer payment" | "
  * or to an asset bought (equipment, prepayments) — the accounts a bill line
  * may use. Debtors, banks, cards, VAT and the rest are not purchases.
  */
-export function lineNeedsReceipt(line: { debit: number; account: { code: string; type: string } }): boolean {
+export function lineNeedsReceipt(line: { debit: number; account: { code: string; type: string; connectedRole?: string | null } }): boolean {
   return line.debit > 0 && isBillAccount(line.account);
 }
 
