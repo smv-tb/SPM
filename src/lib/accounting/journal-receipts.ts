@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { AccountingError } from "./errors";
-import { MAX_ATTACHMENT_BYTES, cleanAttachmentName, sniffAttachmentType } from "./bill-attachment";
+import { attachmentColumns } from "./attachment-file";
 import { userId } from "./invoices";
 import {
   MAX_RECEIPTS_PER_JOURNAL,
@@ -95,23 +94,10 @@ export async function addJournalReceipt(
   if (entry.attachments.length >= MAX_RECEIPTS_PER_JOURNAL) {
     throw new AccountingError("TOO_MANY_FILES", `A journal can have at most ${MAX_RECEIPTS_PER_JOURNAL} receipts`, 422);
   }
-  if (file.bytes.length === 0) throw new AccountingError("BAD_FILE", "The file is empty", 422);
-  if (file.bytes.length > MAX_ATTACHMENT_BYTES) throw new AccountingError("BAD_FILE", "The file is larger than 5 MB", 422);
-  const contentType = sniffAttachmentType(file.bytes);
-  if (!contentType) throw new AccountingError("BAD_FILE", "Attach the receipt as a PDF, or a PNG or JPEG photo", 422);
-
-  const sha256 = createHash("sha256").update(file.bytes).digest("hex");
-  const same = entry.attachments.find((a) => a.sha256 === sha256);
-  if (same) throw new AccountingError("ALREADY_ATTACHED", `That file is already attached as ${same.fileName}`, 409);
-
   const receipt = await tx.journalAttachment.create({
     data: {
       entryId,
-      fileName: cleanAttachmentName(file.fileName, contentType),
-      contentType,
-      size: file.bytes.length,
-      sha256,
-      data: Buffer.from(file.bytes),
+      ...attachmentColumns(file, "the receipt", entry.attachments),
       uploadedById: userId(actor),
     },
     select: receiptMeta,

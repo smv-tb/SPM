@@ -230,19 +230,19 @@ enum LedgerAccountType {
 }
 
 model LedgerAccount {
-  id          String            @id @default(uuid())
-  code        String            @unique
-  name        String
-  type        LedgerAccountType
-  description String?
+  id            String                @id @default(uuid())
+  code          String                @unique
+  name          String
+  type          LedgerAccountType
+  description   String?
   /// Referenced by code from automated postings: cannot be archived, retyped or recoded.
-  isSystem    Boolean           @default(false)
+  isSystem      Boolean               @default(false)
   /// Accounts with postings are archived, never deleted.
-  isArchived  Boolean           @default(false)
+  isArchived    Boolean               @default(false)
   /// One of the accounts for connected companies: every line on it names one. Fixed (trigger).
   connectedRole ConnectedAccountRole? @unique
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
 
   lines             JournalLine[]
   products          ProductService[]  @relation("ProductIncomeAccount")
@@ -320,40 +320,40 @@ model JournalEntry {
 }
 
 model JournalLine {
-  id          String  @id @default(uuid())
-  entryId     String
-  lineNumber  Int
-  accountId   String
-  description String?
+  id                 String   @id @default(uuid())
+  entryId            String
+  lineNumber         Int
+  accountId          String
+  description        String?
   /// Exactly one of debit/credit is non-zero (CHECK constraint).
-  debit       Decimal @default(0) @db.Decimal(14, 2)
-  credit      Decimal @default(0) @db.Decimal(14, 2)
+  debit              Decimal  @default(0) @db.Decimal(14, 2)
+  credit             Decimal  @default(0) @db.Decimal(14, 2)
   /// The VAT treatment, set by document postings (and free on manual journals); read by the VAT return.
-  vatCode     String?
+  vatCode            String?
   /// The currency the money moved in, when not sterling; null means sterling.
   /// Debit and credit are always sterling, whatever this says. Set together
   /// with the two below, or not at all (CHECK).
-  currency       String?
+  currency           String?
   /// The amount in that currency, signed like debit − credit.
-  currencyAmount Decimal? @db.Decimal(14, 2)
+  currencyAmount     Decimal? @db.Decimal(14, 2)
   /// Foreign units per £1, as used. The two amounts are the record; this explains them.
-  exchangeRate   Decimal? @db.Decimal(18, 6)
+  exchangeRate       Decimal? @db.Decimal(18, 6)
   /// Tracking dimensions. Deliberately no foreign keys: posted lines are
   /// immutable, so deleting a project/phase/milestone must not need to touch them.
-  projectId   String?
-  phaseId     String?
-  milestoneId String?
+  projectId          String?
+  phaseId            String?
+  milestoneId        String?
   /// The connected company this was with. Required on an account with a `connectedRole` (trigger).
   connectedCompanyId String?
 
-  connectedCompany ConnectedCompany? @relation(fields: [connectedCompanyId], references: [id], onDelete: Restrict)
-  entry      JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  account    LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  reconciled ReconciledJournalLine?
+  connectedCompany ConnectedCompany?      @relation(fields: [connectedCompanyId], references: [id], onDelete: Restrict)
+  entry            JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account          LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  reconciled       ReconciledJournalLine?
   /// R&D cost tag (Phase 9, R.1): kept apart because posted lines are immutable.
-  rdCostTag  RdCostTag?
+  rdCostTag        RdCostTag?
   /// The filed VAT return that counted this line, if any (roadmap 7.2).
-  vatReturn  VatReturnLine?
+  vatReturn        VatReturnLine?
 
   @@unique([entryId, lineNumber])
   @@index([accountId])
@@ -393,15 +393,45 @@ model ConnectedCompany {
   connectedTo        DateTime?             @db.Date
   /// Set when it is also a customer or supplier.
   contactId          String?               @unique
+  /// Interest and when a loan is to be repaid, as agreed; printed on its statement.
+  loanTerms          String?
   notes              String?
   isArchived         Boolean               @default(false)
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
 
-  contact Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  lines   JournalLine[]
+  contact   Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  lines     JournalLine[]
+  documents ConnectedDocument[]
 
   @@map("connected_companies")
+}
+
+enum ConnectedDocumentKind {
+  LOAN_AGREEMENT
+  OTHER
+}
+
+/// The signed paperwork behind money with a connected company. Same file rules
+/// as a receipt; never edited, and removable only by whoever uploaded it
+/// within 24 hours.
+model ConnectedDocument {
+  id           String                @id @default(uuid())
+  companyId    String
+  kind         ConnectedDocumentKind
+  fileName     String
+  contentType  String
+  size         Int
+  sha256       String
+  data         Bytes
+  uploadedById String?
+  createdAt    DateTime              @default(now())
+
+  company    ConnectedCompany @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  uploadedBy User?            @relation("ConnectedDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@map("connected_company_documents")
 }
 
 /// The rate last used for a currency on a day, offered (never applied silently)
@@ -1362,6 +1392,7 @@ model User {
   billsApproved           Bill[]                   @relation("BillApprover")
   billAttachments         BillAttachment[]         @relation("BillAttachmentUploader")
   journalAttachments      JournalAttachment[]      @relation("JournalAttachmentUploader")
+  connectedDocuments      ConnectedDocument[]      @relation("ConnectedDocumentUploader")
   shareEvents             ShareEvent[]             @relation("ShareEventCreator")
   receiptWaivers          ReceiptWaiver[]          @relation("ReceiptWaiverCreator")
   closedYears             FinancialYear[]          @relation("FinancialYearCloser")

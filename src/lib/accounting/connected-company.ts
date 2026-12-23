@@ -13,6 +13,10 @@ export const RELATIONSHIP_LABEL: Record<Relationship, string> = {
   COMMON_OWNER: "Same owner as us",
 };
 
+/** "We own it · 51.5%" */
+export const describeConnection = (c: { relationship: Relationship; percentHeld: string | null }) =>
+  `${RELATIONSHIP_LABEL[c.relationship]}${c.percentHeld ? ` · ${c.percentHeld}%` : ""}`;
+
 export const MONEY_KINDS = [
   "LOAN_GIVEN",
   "LOAN_REPAID_TO_US",
@@ -70,6 +74,17 @@ export const KIND_RULES: Record<MoneyKind, KindRule> = {
     ownedOnly: true,
   },
 };
+
+export const DOCUMENT_KINDS = ["LOAN_AGREEMENT", "OTHER"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+export const DOCUMENT_KIND_LABEL: Record<DocumentKind, string> = {
+  LOAN_AGREEMENT: "Loan agreement",
+  OTHER: "Other paperwork",
+};
+
+export const MAX_DOCUMENTS_PER_COMPANY = 20;
+export const MAX_LOAN_TERMS = 1000;
 
 /** The kinds a line of this sign can be, for a company of this relationship. */
 export function kindsFor(amount: number, relationship: Relationship): MoneyKind[] {

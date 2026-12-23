@@ -23,6 +23,19 @@ const ORDER: Prisma.JournalLineOrderByWithRelationInput[] = [
   { lineNumber: "asc" },
 ];
 
+export interface LedgerWindow {
+  accountId: string;
+  /** Only the lines with this connected company. */
+  connectedCompanyId?: string;
+  from: Date | null;
+  to: Date | null;
+}
+
+const lineWhere = ({ accountId, connectedCompanyId }: LedgerWindow): Prisma.JournalLineWhereInput => ({
+  accountId,
+  ...(connectedCompanyId ? { connectedCompanyId } : {}),
+});
+
 /**
  * One page of an account's posted lines with correct running balances, plus
  * the true opening and closing balance of the window. The totals are
@@ -31,11 +44,12 @@ const ORDER: Prisma.JournalLineOrderByWithRelationInput[] = [
  */
 export async function loadAccountLedger(
   db: Reader,
-  args: { accountId: string; from: Date | null; to: Date | null; offset: number; limit: number }
+  args: LedgerWindow & { offset: number; limit: number }
 ): Promise<AccountLedgerPage<AccountLedgerRow>> {
-  const { accountId, from, to, offset, limit } = args;
+  const { from, to, offset, limit } = args;
+  const lineOf = lineWhere(args);
   const inWindow: Prisma.JournalLineWhereInput = {
-    accountId,
+    ...lineOf,
     entry: {
       status: "POSTED",
       ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
@@ -45,7 +59,7 @@ export async function loadAccountLedger(
   const [opening, window, before, lines] = await Promise.all([
     from
       ? db.journalLine.aggregate({
-          where: { accountId, entry: { status: "POSTED", date: { lt: from } } },
+          where: { ...lineOf, entry: { status: "POSTED", date: { lt: from } } },
           _sum: { debit: true, credit: true },
         })
       : null,
@@ -104,12 +118,12 @@ export const LEDGER_EXPORT_MAX_LINES = 100_000;
  */
 export async function loadFullAccountLedger(
   db: Reader,
-  args: { accountId: string; from: Date | null; to: Date | null }
+  args: LedgerWindow
 ): Promise<AccountLedgerPage<AccountLedgerRow>> {
-  const { accountId, from, to } = args;
+  const { from, to } = args;
   const total = await db.journalLine.count({
     where: {
-      accountId,
+      ...lineWhere(args),
       entry: {
         status: "POSTED",
         ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
@@ -123,5 +137,5 @@ export async function loadFullAccountLedger(
       400
     );
   }
-  return loadAccountLedger(db, { accountId, from, to, offset: 0, limit: Math.max(total, 1) });
+  return loadAccountLedger(db, { ...args, offset: 0, limit: Math.max(total, 1) });
 }

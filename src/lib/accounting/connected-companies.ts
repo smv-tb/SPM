@@ -1,12 +1,15 @@
 import { Prisma } from "@prisma/client";
 import { MoneyError, formatPence, fromPence, toPence, type Pence } from "@/lib/money";
 import { recordAudit, type AuditActor } from "@/lib/audit";
-import type { ConnectedRole, Relationship } from "./connected-company";
+import { attachmentColumns } from "./attachment-file";
+import { MAX_DOCUMENTS_PER_COMPANY, type ConnectedRole, type DocumentKind, type Relationship } from "./connected-company";
 import { ledgerDateKey, toLedgerDate } from "./dates";
 import { AccountingError } from "./errors";
+import { userId } from "./invoices";
+import { isOwnRecentUpload } from "./receipts";
 
 /**
- * The only code that writes connected companies: those we own, that own us, or
+ * The only code that writes connected companies and their paperwork: those we own, that own us, or
  * that share our owner. What each one owes is never stored: it is the sum of
  * the posted journal lines that name it, on the three accounts kept company by
  * company (found by `connectedRole`, since their codes can differ).
@@ -25,6 +28,8 @@ export interface ConnectedCompanyInput {
   connectedFrom?: string | null;
   connectedTo?: string | null;
   contactId?: string | null;
+  /** Printed on its statement, unlike `notes`. */
+  loanTerms?: string | null;
   notes?: string | null;
 }
 
@@ -46,6 +51,7 @@ export interface SerializedConnectedCompany extends CompanyBalances {
   connectedTo: string | null;
   contactId: string | null;
   contactName: string | null;
+  loanTerms: string | null;
   notes: string | null;
   isArchived: boolean;
 }
@@ -83,6 +89,7 @@ function columns(input: ConnectedCompanyInput) {
     connectedFrom,
     connectedTo,
     contactId: input.contactId || null,
+    loanTerms: input.loanTerms?.trim() || null,
     notes: input.notes?.trim() || null,
   };
 }
@@ -142,6 +149,7 @@ export async function updateConnectedCompany(
     connectedFrom: existing.connectedFrom && ledgerDateKey(existing.connectedFrom),
     connectedTo: existing.connectedTo && ledgerDateKey(existing.connectedTo),
     contactId: existing.contactId,
+    loanTerms: existing.loanTerms,
     notes: existing.notes,
     ...fields,
   });
@@ -180,6 +188,9 @@ export async function deleteConnectedCompany(tx: Tx, id: string, actor: AuditAct
   if (await tx.journalLine.count({ where: { connectedCompanyId: id } })) {
     throw new AccountingError("COMPANY_IN_USE", `${existing.name} has entries in the books: archive it instead of deleting`, 409);
   }
+  if (await tx.connectedDocument.count({ where: { companyId: id } })) {
+    throw new AccountingError("COMPANY_IN_USE", `${existing.name} has paperwork on file: archive it instead of deleting`, 409);
+  }
   await tx.connectedCompany.delete({ where: { id } });
   await recordAudit(tx, {
     actor,
@@ -187,6 +198,66 @@ export async function deleteConnectedCompany(tx: Tx, id: string, actor: AuditAct
     entityType: "ConnectedCompany",
     entityId: id,
     before: existing,
+  });
+}
+
+/** What is known about a document without its contents: never put `data` in a list or an audit row. */
+export const documentMeta = {
+  id: true,
+  kind: true,
+  fileName: true,
+  contentType: true,
+  size: true,
+  sha256: true,
+  uploadedById: true,
+  createdAt: true,
+} satisfies Prisma.ConnectedDocumentSelect;
+
+/** Files a signed agreement or other paperwork against a company. */
+export async function addCompanyDocument(
+  tx: Tx,
+  companyId: string,
+  file: { kind: DocumentKind; fileName: string; bytes: Uint8Array },
+  actor: AuditActor
+) {
+  await lockConnectedCompany(tx, companyId);
+  const existing = await tx.connectedDocument.findMany({ where: { companyId }, select: documentMeta });
+  if (existing.length >= MAX_DOCUMENTS_PER_COMPANY) {
+    throw new AccountingError("TOO_MANY_FILES", `A company can have at most ${MAX_DOCUMENTS_PER_COMPANY} documents`, 422);
+  }
+  const document = await tx.connectedDocument.create({
+    data: { companyId, kind: file.kind, ...attachmentColumns(file, "the document", existing), uploadedById: userId(actor) },
+    select: documentMeta,
+  });
+  await recordAudit(tx, {
+    actor,
+    action: "connected_company.attach",
+    entityType: "ConnectedCompany",
+    entityId: companyId,
+    after: document,
+  });
+  return document;
+}
+
+/** Only by whoever uploaded it, within 24 hours: after that it is evidence. */
+export async function removeCompanyDocument(tx: Tx, companyId: string, documentId: string, actor: AuditActor): Promise<void> {
+  await lockConnectedCompany(tx, companyId);
+  const document = await tx.connectedDocument.findFirst({ where: { id: documentId, companyId }, select: documentMeta });
+  if (!document) throw new AccountingError("NOT_FOUND", "Document not found", 404);
+  if (!isOwnRecentUpload(document, userId(actor))) {
+    throw new AccountingError(
+      "KEPT_AS_EVIDENCE",
+      "This document is kept as evidence: only the person who uploaded it can remove it, within 24 hours",
+      409
+    );
+  }
+  await tx.connectedDocument.delete({ where: { id: documentId } });
+  await recordAudit(tx, {
+    actor,
+    action: "connected_company.detach",
+    entityType: "ConnectedCompany",
+    entityId: companyId,
+    before: document,
   });
 }
 
@@ -252,6 +323,7 @@ export async function listConnectedCompanies(
     connectedTo: c.connectedTo && ledgerDateKey(c.connectedTo),
     contactId: c.contactId,
     contactName: c.contact?.name ?? null,
+    loanTerms: c.loanTerms,
     notes: c.notes,
     isArchived: c.isArchived,
     ...(balances.get(c.id) ?? NOTHING),

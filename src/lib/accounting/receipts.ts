@@ -77,9 +77,17 @@ export function canRemoveReceipt(
   userId: string | null,
   now: Date = new Date()
 ): boolean {
-  if (journalStatus === "DRAFT") return true;
-  if (!userId || receipt.uploadedById !== userId) return false;
-  return now.getTime() - receipt.createdAt.getTime() < RECEIPT_REMOVAL_WINDOW_MS;
+  return journalStatus === "DRAFT" || isOwnRecentUpload(receipt, userId, now);
+}
+
+/** Their own upload, still within the removal window. */
+export function isOwnRecentUpload(
+  file: { uploadedById: string | null; createdAt: Date },
+  userId: string | null,
+  now: Date = new Date()
+): boolean {
+  if (!userId || file.uploadedById !== userId) return false;
+  return now.getTime() - file.createdAt.getTime() < RECEIPT_REMOVAL_WINDOW_MS;
 }
 
 /** Offered as one-click reasons for "No receipt needed"; any other wording may be typed. */

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
 import { accountNumberProblem } from "@/lib/accounting/account-details";
-import { MONEY_KINDS, RELATIONSHIPS } from "@/lib/accounting/connected-company";
+import { DOCUMENT_KINDS, MAX_LOAN_TERMS, MONEY_KINDS, RELATIONSHIPS } from "@/lib/accounting/connected-company";
 import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
 import {
   AMOUNT_SIGNS,
@@ -478,8 +478,10 @@ export const connectedCompanySchema = z.object({
   connectedFrom: dateOnly.nullable().optional(),
   connectedTo: dateOnly.nullable().optional(),
   contactId: z.string().uuid("Invalid contact").nullable().optional(),
+  loanTerms: z.string().max(MAX_LOAN_TERMS).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
 });
+export const connectedDocumentKindSchema = z.enum(DOCUMENT_KINDS);
 export const connectedCompanyUpdateSchema = partialUpdate(connectedCompanySchema.extend({ isArchived: z.boolean() }));
 
 /** The other side of a transfer: its line on that statement, or its amount in that account's currency. */
