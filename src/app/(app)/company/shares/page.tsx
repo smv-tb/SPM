@@ -26,11 +26,13 @@ export default async function SharesPage({ searchParams }: { searchParams: Promi
 
   const asAt = validAsAt((await searchParams).asAt);
 
-  const [register, classes, members, events, eventCount, banks] = await Promise.all([
+  const [register, classes, members, events, subdivisions, eventCount, banks] = await Promise.all([
     loadShareRegister(prisma, asAt),
     prisma.shareClass.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.shareMember.findMany({ orderBy: { name: "asc" } }),
     prisma.shareEvent.findMany({ orderBy: [{ date: "desc" }, { seq: "desc" }], take: EVENT_LIMIT }),
+    // All of them, whatever the limit above: they say what the nominal value was on any date.
+    prisma.shareEvent.findMany({ where: { kind: "SUBDIVISION" }, orderBy: [{ date: "asc" }, { seq: "asc" }] }),
     prisma.shareEvent.count(),
     prisma.ledgerAccount.findMany({
       where: { type: "ASSET", code: { startsWith: "12" }, isArchived: false },
@@ -47,6 +49,7 @@ export default async function SharesPage({ searchParams }: { searchParams: Promi
       classes={classes.map(serializeShareClass)}
       members={members.map(serializeShareMember)}
       events={events.map(serializeShareEvent)}
+      subdivisions={subdivisions.map(serializeShareEvent)}
       eventCount={eventCount}
       banks={banks}
       canEdit={hasPermission(session, "company:register")}

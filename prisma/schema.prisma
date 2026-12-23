@@ -1845,6 +1845,7 @@ enum ShareEventKind {
   ALLOTMENT
   TRANSFER
   CANCELLATION
+  SUBDIVISION
 }
 
 enum ShareConsideration {
@@ -1856,7 +1857,8 @@ model ShareClass {
   id           String    @id @default(uuid())
   name         String
   currency     String    @default("GBP")
-  /// Per share, exact to 6 places (£0.0001 is common). Fixed once the class has events.
+  /// Per share, exact to 6 places (£0.0001 is common). Today's value: once the class
+  /// has events only a SUBDIVISION moves it, and earlier values are read from those.
   nominalValue Decimal   @db.Decimal(18, 6)
   /// Prescribed particulars of rights (voting, dividend, capital), as both forms require.
   rights       String
@@ -1888,8 +1890,9 @@ model ShareMember {
   @@map("share_members")
 }
 
-/// One allotment, transfer or cancellation. `seq` orders events recorded on the same
-/// day. Shape per kind is enforced by CHECKs and triggers (migration `_add_share_register`).
+/// One allotment, transfer, cancellation or subdivision. `seq` orders events recorded on
+/// the same day. Shape per kind is enforced by CHECKs and triggers (migrations
+/// `_add_share_register` and `_add_share_subdivision`).
 model ShareEvent {
   id                String              @id @default(uuid())
   seq               BigInt              @unique @default(autoincrement())
@@ -1900,7 +1903,13 @@ model ShareEvent {
   memberId          String?
   fromMemberId      String?
   toMemberId        String?
+  /// SUBDIVISION: the number in issue afterwards, a whole multiple of `sharesBefore`.
   shares            Int
+  /// SUBDIVISION only: every share of the class in issue before it, and the nominal
+  /// value per share on each side. Applies to all holders, so it names no member.
+  sharesBefore      Int?
+  nominalBefore     Decimal?            @db.Decimal(18, 6)
+  nominalAfter      Decimal?            @db.Decimal(18, 6)
   /// ALLOTMENT only: issue price per share (nominal + premium).
   pricePerShare     Decimal?            @db.Decimal(18, 6)
   /// ALLOTMENT and CANCELLATION: unpaid per share.

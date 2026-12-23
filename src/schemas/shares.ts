@@ -72,6 +72,18 @@ export const shareEventSchema = z.discriminatedUnion("kind", [
     unpaidPerShare: perShare.default("0"),
     authority: z.string().trim().max(500).nullable().optional(),
   }),
+  // Strict: it applies to every holder, so a member (or anything else) sent with it is
+  // refused, not ignored. The ratio and aggregate rules are in share-register.ts.
+  z.strictObject({
+    kind: z.literal("SUBDIVISION"),
+    date: calendarDate,
+    classId: id,
+    sharesBefore: shares,
+    nominalBefore: perShare,
+    sharesAfter: shares,
+    nominalAfter: perShare,
+    authority: z.string().trim().min(1).max(500),
+  }),
 ]);
 
 export type ShareEventRequest = z.infer<typeof shareEventSchema>;

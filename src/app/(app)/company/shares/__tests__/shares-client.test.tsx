@@ -102,3 +102,61 @@ describe("member dialog", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("subdivision", () => {
+  const cls = { id: "c1", name: "Ordinary", currency: "GBP", nominalValue: "1", rights: "Votes", archived: false };
+  const member = { id: "m1", kind: "INDIVIDUAL", name: "Alice Example", address: "1 High Street", archived: false };
+  const recorded = {
+    id: "e2", seq: "2", kind: "SUBDIVISION", date: "2026-02-28", classId: "c1", memberId: null, fromMemberId: null, toMemberId: null,
+    shares: 100, sharesBefore: 1, nominalBefore: "1", nominalAfter: "0.01", pricePerShare: null, unpaidPerShare: null,
+    consideration: null, considerationNote: null, authority: "Written resolution 1", journalId: null,
+  };
+  const openForm = (over = {}) => {
+    render(<SharesClient {...props} classes={[cls]} members={[member]} {...over} />);
+    fireEvent.click(screen.getByRole("button", { name: /Allot shares/ }));
+  };
+  const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it("asks for both sides and no member, and sends only those", async () => {
+    openForm();
+    type("What happened", "SUBDIVISION");
+    expect(screen.queryByLabelText("Allotted to")).toBeNull();
+    expect(screen.queryByLabelText("Shares held by")).toBeNull();
+    expect(screen.queryByLabelText("Number of shares")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Shares before, Shares after, Nominal value after and Authority are required.");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    type("Date", "2026-02-28");
+    type("Shares before", "1");
+    type("Shares after", "100");
+    type(/Nominal value after/, "0.01");
+    type("Authority", "Written resolution 1");
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/company/share-events");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      kind: "SUBDIVISION", date: "2026-02-28", classId: "c1", sharesBefore: 1, nominalBefore: "1",
+      sharesAfter: 100, nominalAfter: "0.01", authority: "Written resolution 1",
+    });
+  });
+
+  it("shows in the history with both sides", () => {
+    render(<SharesClient {...props} classes={[cls]} members={[member]} events={[recorded]} eventCount={1} />);
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(screen.getByText("Subdivision")).toBeInTheDocument();
+    expect(screen.getByText("All holders")).toBeInTheDocument();
+    expect(screen.getByText("1 → 100")).toBeInTheDocument();
+    expect(screen.getByText(/nominal £1 → £0.01 a share/)).toBeInTheDocument();
+  });
+
+  it("previews a backdated allotment at the nominal value of its day", () => {
+    openForm({ classes: [{ ...cls, nominalValue: "0.01" }], subdivisions: [recorded], banks: [{ id: "b1", code: "1200", name: "Bank" }] });
+    type("Number of shares", "1");
+    type(/Issue price per share/, "1");
+    type("Date", "2025-01-01");
+    expect(screen.getByText(/Credit share capital/)).toHaveTextContent("Credit share capital £1.00.");
+    type("Date", "2026-03-01");
+    expect(screen.getByText(/Credit share capital/)).toHaveTextContent("Credit share capital £0.01 and share premium £0.99.");
+  });
+});
