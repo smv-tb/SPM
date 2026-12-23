@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   CARD_PROFILE,
+  DATE_FORMATS,
   LLOYDS_PROFILE,
   StatementFileError,
   buildLines,
@@ -8,6 +9,11 @@ import {
   chronological,
   decodeStatement,
   detectDelimiter,
+  columnNames,
+  dateFormatsThatFit,
+  headingRow,
+  suggestColumns,
+  lineRowCount,
   fingerprintKeys,
   parseCsv,
   parseStatementAmount,
@@ -363,5 +369,176 @@ describe("a statement in another currency", () => {
     const profile = profileFrom(null, UNKNOWN_PROFILE);
     const { problems } = resolveColumns(["Transaction Date", "Balance"], profile);
     expect(problems.map((p) => p.field)).toEqual(["date", "description", "debit", "credit"]);
+  });
+});
+
+describe("a file with a title block and totals", () => {
+  const FILE = [
+    "STATEMENT OF ACCOUNT,,,,,",
+    "",
+    "CUST. NAME,EXAMPLE LTD,,START DATE,01-01-2026,",
+    "ACC. NO.,0123456789,,OPENING BAL.,0,",
+    "ACC. TYPE,CURRENT,,CLOSING BAL.,900,",
+    "CURRENCY,NGN,,,,",
+    "",
+    "TXN DATE,VAL DATE,REMARKS,DEBIT,CREDIT,BALANCE",
+    "16-02-2026,16-02-2026,TRANSFER IN,,1000,1000",
+    "18-02-2026,18-02-2026,FEE,100,,900",
+    "",
+    "TOTAL DEBIT,100,,,,",
+    '"Small print, with a comma",,,,,',
+    "PRINTED BY:,SOMEONE,,,,23-12-2026 14:06",
+  ].join("\n");
+  const rows = parseCsv(FILE, detectDelimiter(FILE));
+  const at = headingRow(rows);
+  const index = { date: 0, description: 2, debit: 3, credit: 4, balance: 5 };
+
+  it("finds the headings below the title block", () => {
+    expect(rows[at][0]).toBe("TXN DATE");
+  });
+
+  it("keeps the first row whenever it can be headings", () => {
+    const lloyds = parseCsv(LLOYDS, ",");
+    expect(headingRow(lloyds)).toBe(0);
+    expect(headingRow([["Date", "Details", "Amount"], ["bad", "x", "1"], ["a", "b", "c"], ["01/02/2026", "x", "1"]])).toBe(0);
+    expect(headingRow([["title"], ["01/02/2026", "x", "1"]])).toBe(0);
+  });
+
+  it("leaves out the totals and small print", () => {
+    expect(lineRowCount(rows.slice(at + 1), index, "DD-MM-YYYY")).toBe(2);
+  });
+
+  it("keeps a trailing row that has an amount, and every row when no date reads", () => {
+    const data = rows.slice(at + 1);
+    const odd = [...data.slice(0, 2), ["??", "", "LOST LINE", "5", "", "895"], ...data.slice(2)];
+    expect(lineRowCount(odd, index, "DD-MM-YYYY")).toBe(3);
+    expect(lineRowCount(data, index, "DD/MM/YYYY")).toBe(data.length);
+  });
+
+  it("reads dates with dashes only when that format is chosen", () => {
+    expect(parseStatementDate("16-02-2026", "DD-MM-YYYY")).toBe("2026-02-16");
+    expect(parseStatementDate("16-02-2026", "DD/MM/YYYY")).toBeNull();
+    expect(parseStatementDate("16/02/2026", "DD-MM-YYYY")).toBeNull();
+    expect(parseStatementDate("31-02-2026", "DD-MM-YYYY")).toBeNull();
+  });
+
+  it("finds the separator when the title row has none", () => {
+    expect(detectDelimiter("STATEMENT\nDate;Text;Amount")).toBe(";");
+  });
+});
+
+describe("adapting to other files", () => {
+  /** Reads a file the way the service does, with these settings. */
+  function read(text: string, over: Partial<ImportProfile>, currency?: string) {
+    const profile = profileFrom({ ...UNKNOWN_PROFILE, ...over }, UNKNOWN_PROFILE);
+    const rows = parseCsv(text, profile.delimiter ?? detectDelimiter(text));
+    const at = headingRow(rows, profile);
+    const header = columnNames(at < 0 ? rows[0].map(() => "") : rows[at]);
+    const { index, problems } = resolveColumns(header, profile);
+    const lines = buildLines(rows.slice(at + 1), index, profile, { sortCode: null, accountNumber: null, currency }, at + 2);
+    return { problems, lines, amounts: lines.map((l) => l.amount), errors: lines.flatMap((l) => l.errors) };
+  }
+
+  it("reads the date styles banks use, and only the chosen one", () => {
+    const day = (v: string, f: (typeof DATE_FORMATS)[number]) => parseStatementDate(v, f);
+    expect(day("31.12.2026", "DD.MM.YYYY")).toBe("2026-12-31");
+    expect(day("31/12/26", "DD/MM/YY")).toBe("2026-12-31");
+    expect(day("1-Dec-2026", "DD MMM YYYY")).toBe("2026-12-01");
+    expect(day("01 December 26", "DD MMM YYYY")).toBe("2026-12-01");
+    expect(day("20261231", "YYYYMMDD")).toBe("2026-12-31");
+    expect(day("2026/12/31", "YYYY/MM/DD")).toBe("2026-12-31");
+    expect(day("12/31/26", "MM/DD/YY")).toBe("2026-12-31");
+    expect(day("Dec 31, 2026", "MMM DD YYYY")).toBe("2026-12-31");
+    expect(day("1 Foo 2026", "DD MMM YYYY")).toBeNull();
+    expect(day("31/12/26", "DD/MM/YYYY")).toBeNull();
+  });
+
+  it("takes the day from a date with a time", () => {
+    expect(parseStatementDate("2026-12-31T23:59:59Z", "YYYY-MM-DD")).toBe("2026-12-31");
+    expect(parseStatementDate("31/12/2026 2:06 PM", "DD/MM/YYYY")).toBe("2026-12-31");
+    expect(parseStatementDate("31/12/2026 nonsense", "DD/MM/YYYY")).toBeNull();
+  });
+
+  it("says which date formats fit, so day-first and month-first can be told apart or asked about", () => {
+    expect(dateFormatsThatFit(["01/02/2026", "13/02/2026"])).toEqual(["DD/MM/YYYY"]);
+    expect(dateFormatsThatFit(["01/02/2026"])).toEqual(["DD/MM/YYYY", "MM/DD/YYYY"]);
+    expect(dateFormatsThatFit([""])).toEqual([]);
+  });
+
+  it("reads negatives in brackets or with the minus last", () => {
+    expect(parseStatementAmount("(1,250.50)", "UK")).toBe(-125050);
+    expect(parseStatementAmount("1,250.50-", "UK")).toBe(-125050);
+    expect(parseStatementAmount("(£12.00)", "UK")).toBe(-1200);
+    expect(parseStatementAmount("\u221212.00", "UK")).toBe(-1200);
+    expect(parseStatementAmount("1250.5000", "UK")).toBe(125050);
+    expect(parseStatementAmount("(-5.00)", "UK")).toBeUndefined();
+  });
+
+  const one = { date: "Date", description: "Text", amount: "Amount" };
+
+  it("follows DR and CR beside an amount, whatever a plain number means", () => {
+    const file = "Date,Text,Amount,Balance\n01/12/2026,a,5.00 DR,10.00 DR\n02/12/2026,b,7.00CR,3.00 DR\n03/12/2026,c,1.00,4.00 DR";
+    const got = read(file, { columns: { ...one, balance: "Balance" }, amountSign: "OUT_POSITIVE" });
+    expect(got.amounts).toEqual([-500, 700, -100]);
+    expect(got.lines.map((l) => l.balance)).toEqual([-1000, -300, -400]);
+    expect(read("Date,Text,Amount\n01/12/2026,a,-5.00 DR", { columns: one, amountSign: "IN_POSITIVE" }).errors).toHaveLength(1);
+  });
+
+  it("takes the direction from another column, and refuses a word it does not know", () => {
+    const file = "Date,Text,Amount,Kind\n01/12/2026,a,5.00,Debit\n02/12/2026,b,7.00,CR\n03/12/2026,c,-1.00,DR\n04/12/2026,d,1.00,Other\n05/12/2026,e,-1.00,Credit";
+    const got = read(file, { columns: { ...one, direction: "Kind" }, amountSign: "BY_COLUMN" });
+    expect(got.amounts).toEqual([-500, 700, -100, null, null]);
+    expect(got.errors).toHaveLength(2);
+    expect(read(file, { columns: one, amountSign: "BY_COLUMN" }).problems.map((p) => p.field)).toEqual(["direction"]);
+  });
+
+  it("reads a money-out column written with minus signs only when told to", () => {
+    const file = "Date,Text,Out,In\n01/12/2026,a,-5.00,\n02/12/2026,b,,7.00";
+    const columns = { date: "Date", description: "Text", debit: "Out", credit: "In" };
+    expect(read(file, { columns, outNegative: true }).amounts).toEqual([-500, 700]);
+    expect(read(file, { columns }).errors).toHaveLength(1);
+    expect(read(file.replace("-5", "5"), { columns, outNegative: true }).errors).toHaveLength(1);
+  });
+
+  it("joins a second description column, and insists on it once mapped", () => {
+    const columns = { ...one, details: "Note" };
+    expect(read("Date,Text,Note,Amount\n01/12/2026,Shop,Lunch,5", { columns, amountSign: "IN_POSITIVE" }).lines[0].description).toBe("Shop Lunch");
+    expect(read("Date,Text,Amount\n01/12/2026,Shop,5", { columns, amountSign: "IN_POSITIVE" }).problems).toHaveLength(1);
+  });
+
+  it("refuses a line in another currency", () => {
+    const file = "Date,Text,Amount,Ccy\n01/12/2026,a,5,NGN\n02/12/2026,b,5,USD";
+    const got = read(file, { columns: { ...one, currency: "Ccy" }, amountSign: "IN_POSITIVE" }, "NGN");
+    expect(got.errors).toEqual(["Is in USD, and this account is in NGN"]);
+  });
+
+  it("reads a file with no headings, by column number", () => {
+    const columns = { date: "Column 1", description: "Column 2", amount: "Column 3" };
+    const got = read("01/12/2026|a|5\n02/12/2026|b|-6", { columns, amountSign: "IN_POSITIVE", headingRow: 0 });
+    expect(got.amounts).toEqual([500, -600]);
+    expect(got.lines[0].row).toBe(1);
+  });
+
+  it("finds remembered headings when the title above grows", () => {
+    const profile = profileFrom({ columns: one, amountSign: "IN_POSITIVE" }, UNKNOWN_PROFILE);
+    const rows = [["Name", "Branch", "Period"], ["More", "words", "here"], ["Date", "Text", "Amount"], ["01/12/2026", "a", "5"]];
+    expect(headingRow(rows, profile)).toBe(2);
+    expect(headingRow(rows, { ...profile, headingRow: 2 })).toBe(1);
+  });
+
+  it("names blank and repeated headings so each can be chosen", () => {
+    expect(columnNames(["Date", "", "Amount", "amount"])).toEqual(["Date", "Column 2", "Amount", "amount (2)"]);
+  });
+
+  it("suggests columns from common headings, never what a positive amount means", () => {
+    expect(suggestColumns(["TXN DATE", "VAL DATE", "REMARKS", "DEBIT", "CREDIT", "BALANCE"])).toMatchObject({
+      date: "TXN DATE", description: "REMARKS", debit: "DEBIT", credit: "CREDIT", amount: null, balance: "BALANCE",
+    });
+    expect(suggestColumns(["Date", "Description", "Amount", "Credit"])).toMatchObject({ amount: "Amount", credit: null });
+  });
+
+  it("ignores settings it does not know", () => {
+    const p = profileFrom({ delimiter: "x", headingRow: 999, outNegative: "yes" });
+    expect([p.delimiter, p.headingRow, p.outNegative]).toEqual([null, null, false]);
   });
 });

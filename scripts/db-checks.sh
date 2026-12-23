@@ -44,6 +44,7 @@ svc invoice-service.ts
 svc credit-note-service.ts
 svc payment-service.ts
 svc statement-service.ts
+svc statement-layouts.ts
 svc share-register-service.ts
 svc reconciliation-service.ts
 svc foreign-bank-service.ts

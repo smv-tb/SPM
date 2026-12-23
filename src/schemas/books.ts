@@ -2,6 +2,14 @@ import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
 import { accountNumberProblem } from "@/lib/accounting/account-details";
 import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
+import {
+  AMOUNT_SIGNS,
+  DATE_FORMATS,
+  DELIMITERS,
+  HEADING_SEARCH_ROWS,
+  NUMBER_FORMATS,
+  STATEMENT_FIELDS,
+} from "@/lib/accounting/statement-import";
 
 /**
  * Request shapes for the books API.
@@ -403,15 +411,19 @@ export const importProfileSchema = z.object({
   // single amount column, and profiles saved before cards have no `amount` key).
   // In Zod 4 a plain z.record over an enum demands every key.
   columns: z.partialRecord(
-    z.enum(["date", "type", "sortCode", "accountNumber", "description", "debit", "credit", "amount", "balance"]),
+    z.enum(STATEMENT_FIELDS),
     z.string().max(100).nullable()
   ),
-  dateFormat: z.enum(["DD/MM/YYYY", "YYYY-MM-DD", "MM/DD/YYYY"]),
-  numberFormat: z.enum(["UK", "EU"]),
+  dateFormat: z.enum(DATE_FORMATS),
+  numberFormat: z.enum(NUMBER_FORMATS),
   /** With one signed amount column: what a positive number means. */
-  amountSign: z.enum(["IN_POSITIVE", "OUT_POSITIVE"]).nullable().optional(),
+  amountSign: z.enum(AMOUNT_SIGNS).nullable().optional(),
   /** The balance column is the amount owed (a credit card). */
   balanceOwed: z.boolean().optional(),
+  /** The money-out column is written with a minus sign. */
+  outNegative: z.boolean().optional(),
+  delimiter: z.enum(DELIMITERS).nullable().optional(),
+  headingRow: z.number().int().min(0).max(HEADING_SEARCH_ROWS).nullable().optional(),
 });
 
 const ids = (label: string) => z.array(z.string().uuid(label)).min(1).max(50);
