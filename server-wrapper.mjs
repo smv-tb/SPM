@@ -1,9 +1,8 @@
 import { createServer, request } from "node:http";
-import { parse } from "node:url";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { parseTrustedProxies, resolveClientIp } from "./trusted-proxy.mjs";
+import { parseTrustedProxies, requestPathname, resolveClientIp } from "./trusted-proxy.mjs";
 
 const RELOAD_SCRIPT = "self.__nextStaleAsset=1;location.reload(!0)";
 
@@ -134,9 +133,8 @@ function forwardedHeaders(clientReq) {
 }
 
 createServer((clientReq, clientRes) => {
-  const parsedUrl = parse(clientReq.url, true);
-
-  if (parsedUrl.pathname?.startsWith("/_next/static/")) {
+ try {
+  if (requestPathname(clientReq.url).startsWith("/_next/static/")) {
     const proxyReq = request(
       {
         hostname: "127.0.0.1",
@@ -199,4 +197,15 @@ createServer((clientReq, clientRes) => {
     clientRes.end("Bad Gateway");
   });
   clientReq.pipe(proxyReq);
+ } catch {
+    // A malformed request must never crash the proxy. Anything synchronous the
+    // handler throws (a bad URL reaching http.request, an unexpected header)
+    // becomes a 400 for that one request; the server keeps serving everyone else.
+    try {
+      clientRes.statusCode = 400;
+      clientRes.end("Bad Request");
+    } catch {
+      clientReq.destroy();
+    }
+  }
 }).listen(3000, "0.0.0.0");

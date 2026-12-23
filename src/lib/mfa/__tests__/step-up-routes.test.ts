@@ -12,7 +12,8 @@ const API = join(process.cwd(), "src/app/api");
 
 // route file → what proves it is guarded
 const GUARDED: Record<string, RegExp> = {
-  "books/settings/lock-date/route.ts": /requireBooks\([^)]*stepUp:\s*isReopening/,
+  // Every change needs books:close first; re-opening then also takes books:reopen with a step-up.
+  "books/settings/lock-date/route.ts": /if \(isReopening\) \{\s*guard = await requireBooks\(req, "books:reopen", \{ stepUp: true \}\)/,
   "books/settings/route.ts": /bankDetailsChanged\([^)]*\)[\s\S]*stepUpGuard\(/,
   "books/bank-accounts/route.ts": /requireBooks\([^)]*stepUp:\s*true/,
   "books/bank-accounts/[id]/route.ts": /accountNumber !== undefined[\s\S]*stepUpGuard\(/,

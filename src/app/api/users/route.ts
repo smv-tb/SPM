@@ -18,6 +18,7 @@ import bcrypt from "bcryptjs";
 export const GET = withErrorHandler(async (req: NextRequest) => {
   // Allow ADMIN (full access) and CONTRIBUTOR+ (listing only)
   const session = await auth();
+  if (!session?.user) return apiError("Unauthorized", 401);
   if (!hasPermission(session, "users:list")) {
     return apiError("Forbidden", 403);
   }

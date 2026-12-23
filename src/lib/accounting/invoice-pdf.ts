@@ -157,10 +157,39 @@ export function wrapText(
   return lines.length > 0 ? lines : [""];
 }
 
+/** Characters with a conventional spelled-out form, for when the font has no glyph. */
+const SPELLED: Record<string, string> = { "₦": "NGN " };
+
+/**
+ * Text the standard PDF fonts can draw. They hold only Western European
+ * characters (WinAnsi), and pdf-lib throws on any other, so a customer called
+ * "Ọláolúwa", a line mentioning "₦" or an emoji in a note used to make the whole
+ * invoice PDF fail — permanently, since an approved invoice cannot be edited
+ * (pentest PT-03). Each character the font lacks is spelled out (₦ → NGN),
+ * else stripped of its accent (Ọ → O), else shown as "?". Whitespace it lacks
+ * becomes a space. `drawable` is the font's own set (`font.getCharacterSet()`).
+ */
+export function toDrawable(value: string, drawable: ReadonlySet<number>): string {
+  const can = (s: string) => [...s].every((c) => drawable.has(c.codePointAt(0)!));
+  let out = "";
+  for (const c of value) {
+    if (drawable.has(c.codePointAt(0)!)) out += c;
+    else if (SPELLED[c] !== undefined) out += SPELLED[c];
+    else if (/\s/.test(c)) out += " ";
+    else {
+      const base = c.normalize("NFKD").replace(/\p{M}/gu, "");
+      out += base && can(base) ? base : "?";
+    }
+  }
+  return out;
+}
+
 interface Ctx {
   page: PDFPage;
   regular: PDFFont;
   bold: PDFFont;
+  /** Both fonts are Helvetica, so they draw the same characters. */
+  drawable: ReadonlySet<number>;
 }
 
 function text(
@@ -172,6 +201,7 @@ function text(
 ): void {
   const size = options.size ?? 9;
   const font = options.bold ? ctx.bold : ctx.regular;
+  value = toDrawable(value, ctx.drawable);
   const width = font.widthOfTextAtSize(value, size);
   ctx.page.drawText(value, {
     x: options.align === "right" ? x - width : x,
@@ -195,7 +225,8 @@ function block(
   const font = options.bold ? ctx.bold : ctx.regular;
   const leading = options.leading ?? size + 3;
   let cursor = y;
-  for (const line of wrapText(value, maxWidth, (l) => font.widthOfTextAtSize(l, size))) {
+  // Cleaned before wrapping: measuring an undrawable character throws too.
+  for (const line of wrapText(toDrawable(value, ctx.drawable), maxWidth, (l) => font.widthOfTextAtSize(l, size))) {
     text(ctx, line, x, cursor, options);
     cursor -= leading;
   }
@@ -217,10 +248,12 @@ export async function renderInvoicePdf(
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([A4.width, A4.height]);
+  const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const ctx: Ctx = {
     page,
-    regular: await pdf.embedFont(StandardFonts.Helvetica),
+    regular,
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
+    drawable: new Set(regular.getCharacterSet()),
   };
 
   const isCredit = invoice.kind === "credit_note";

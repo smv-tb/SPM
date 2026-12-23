@@ -74,6 +74,31 @@ const PROJECT_NOT_SCOPED: Record<string, string> = {
   "funding/cash-flow/route.ts#POST": "rebuilds the derived cash ledger for every project; PM+ (funding:sync) and changes only derived rows",
 };
 
+/**
+ * Handlers that write a reference to another project-owned record (a phase,
+ * milestone, parent milestone, resource or tag id in the body). `requireProject
+ * Access` only proves the caller may write *this* project; it says nothing about
+ * the *referenced* ids. Each must also call `requireSameProject` / `require
+ * RecordInProject`, or a member of one project can link, or read the name of,
+ * another project's record by guessing its id — the pentest F-09/A4 class of
+ * bug. This is pinned (not derived) so dropping a check in a refactor fails
+ * here; adding a linking route is a security decision, so add it here too.
+ */
+const WRITES_CROSS_PROJECT_REFS = /requireSameProject\(|requireRecordInProject\(/;
+const CROSS_PROJECT_REF_HANDLERS = [
+  "tasks/route.ts#POST",
+  "tasks/[id]/route.ts#PUT", "tasks/[id]/route.ts#PATCH",
+  "milestones/route.ts#POST",
+  "milestones/[id]/route.ts#PUT", "milestones/[id]/route.ts#PATCH",
+  "resources/route.ts#POST",
+  "resources/[id]/route.ts#PUT",
+  "funding/route.ts#POST",
+  "funding/[id]/route.ts#PUT",
+  "funding/[id]/tranches/route.ts#POST",
+  "funding/tranches/[trancheId]/route.ts#PUT",
+  "custom-fields/values/route.ts#POST",
+];
+
 function routeFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
@@ -176,6 +201,22 @@ describe("API route guards", () => {
   for (const h of handlers.filter((h) => PROJECT_ROUTES.includes(h.id.split("#")[0]) && !(h.id in PROJECT_NOT_SCOPED))) {
     it(`${h.id} checks project access`, () => {
       expect(h.body, `${h.id} has no project access check`).toMatch(PROJECT_ACCESS);
+    });
+  }
+
+  it("every cross-project-ref handler on the list still exists", () => {
+    const ids = new Set(handlers.map((h) => h.id));
+    for (const id of CROSS_PROJECT_REF_HANDLERS) {
+      expect(ids.has(id), `${id} is listed as writing cross-project refs but was not found`).toBe(true);
+    }
+  });
+
+  for (const id of CROSS_PROJECT_REF_HANDLERS) {
+    it(`${id} checks referenced ids belong to the same project`, () => {
+      const body = handlers.find((h) => h.id === id)!.body;
+      expect(body, `${id} writes a phase/milestone/resource/tag reference without checking its project`).toMatch(
+        WRITES_CROSS_PROJECT_REFS
+      );
     });
   }
 
