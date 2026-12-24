@@ -36,5 +36,6 @@ Bugs: open an issue with steps to reproduce. Security problems: follow [`SECURIT
 2. Once the pull request is merged, `yarn release x.y.z` on an up-to-date `main` tags `vx.y.z` (it bumps `package.json` and commits first if the branch didn't).
 3. `git push origin main vx.y.z`. The tag runs `.github/workflows/release.yml`, which publishes the GitHub Release with those notes and the migrations added since the previous tag.
 4. Take a backup, then deploy with `./deploy.sh`, which builds the image from source on the server.
+   Run `./deploy.sh --dry-run` first to see which files it would copy and delete.
 
 Signed-in users see a "What's new" notice once after the upgrade, and a "Refresh to update" prompt on pages left open across it.
