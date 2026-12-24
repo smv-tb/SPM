@@ -261,15 +261,18 @@ export async function removeCompanyDocument(tx: Tx, companyId: string, documentI
   });
 }
 
-const NOTHING: CompanyBalances = { invested: 0, owedToUs: 0, owedByUs: 0 };
+export const NOTHING: CompanyBalances = { invested: 0, owedToUs: 0, owedByUs: 0 };
 const BALANCE_OF: Record<ConnectedRole, keyof CompanyBalances> = {
   INVESTMENT: "invested",
   OWED_BY: "owedToUs",
   OWED_TO: "owedByUs",
 };
 
-/** Each company's balances from the posted ledger, by company id. */
-async function balancesByCompany(db: Reader, companyId?: string): Promise<Map<string, CompanyBalances>> {
+/** Each company's balances from the posted ledger, by company id; all of it, or up to a day. */
+export async function balancesByCompany(
+  db: Pick<Tx, "journalLine" | "ledgerAccount">,
+  { companyId, asAt }: { companyId?: string; asAt?: Date } = {}
+): Promise<Map<string, CompanyBalances>> {
   const accounts = await db.ledgerAccount.findMany({
     where: { connectedRole: { not: null } },
     select: { id: true, connectedRole: true },
@@ -280,7 +283,7 @@ async function balancesByCompany(db: Reader, companyId?: string): Promise<Map<st
     where: {
       accountId: { in: [...roleOf.keys()] },
       connectedCompanyId: companyId ?? { not: null },
-      entry: { status: "POSTED" },
+      entry: { status: "POSTED", ...(asAt ? { date: { lte: asAt } } : {}) },
     },
     _sum: { debit: true, credit: true },
   });
@@ -297,7 +300,7 @@ async function balancesByCompany(db: Reader, companyId?: string): Promise<Map<st
 }
 
 export async function companyBalances(db: Reader, id: string): Promise<CompanyBalances> {
-  return (await balancesByCompany(db, id)).get(id) ?? { ...NOTHING };
+  return (await balancesByCompany(db, { companyId: id })).get(id) ?? { ...NOTHING };
 }
 
 export async function listConnectedCompanies(

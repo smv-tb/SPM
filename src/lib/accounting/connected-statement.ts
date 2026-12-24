@@ -137,15 +137,16 @@ export function connectedStatementCsv(statement: ConnectedStatement, us: string)
   return parts.join("");
 }
 
-export function connectedStatementRows(statement: ConnectedStatement): ReportRow[] {
-  return statement.sections.flatMap<ReportRow>((s) => [
-    { kind: "section", label: s.title, code: null, amounts: [] },
+/** A section as printable rows; `nested` when it sits under a heading of its own. */
+export function sectionRows(s: StatementSection, period: { from: string; to: string }, nested = false): ReportRow[] {
+  return [
+    { kind: nested ? "group" : "section", label: s.title, code: null, amounts: [] },
     ...(s.opening === null
       ? []
       : [
           {
             kind: "line" as const,
-            label: `Opening balance at ${formatInvoiceDate(statement.from)}`,
+            label: `Opening balance at ${formatInvoiceDate(period.from)}`,
             code: null,
             amounts: [null, null, s.opening],
           },
@@ -160,13 +161,17 @@ export function connectedStatementRows(statement: ConnectedStatement): ReportRow
       ? []
       : [
           {
-            kind: "sectionTotal" as const,
-            label: `Closing balance at ${formatInvoiceDate(statement.to)}`,
+            kind: nested ? ("groupTotal" as const) : ("sectionTotal" as const),
+            label: `Closing balance at ${formatInvoiceDate(period.to)}`,
             code: null,
             amounts: [null, null, s.closing],
           },
         ]),
-  ]);
+  ];
+}
+
+export function connectedStatementRows(statement: ConnectedStatement): ReportRow[] {
+  return statement.sections.flatMap((s) => sectionRows(s, statement));
 }
 
 /** ASCII only: it goes in a response header. */

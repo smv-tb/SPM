@@ -27,6 +27,10 @@ export const CHECK_KEYS = [
   "corporation_tax_accrued",
   "vat_returns_filed",
   "old_debtors_reviewed",
+  "connected_balances_agreed",
+  "connected_loan_agreements",
+  "connected_values_reviewed",
+  "connected_details_given",
 ] as const;
 export type CheckKey = (typeof CHECK_KEYS)[number];
 
@@ -44,6 +48,21 @@ export interface YearEndCheck {
   /** Where to go to put it right. */
   link: string | null;
   items?: CheckItem[];
+  /** Files that help with it. */
+  downloads?: { label: string; href: string }[];
+}
+
+/** A connected company as at the year end, and how much was recorded with it in the year. */
+export interface ConnectedFact {
+  id: string;
+  name: string;
+  invested: Pence;
+  owedToUs: Pence;
+  owedByUs: Pence;
+  agreementOnFile: boolean;
+  /** Posted journals naming it, and invoices, credit notes and bills with its contact. */
+  entries: number;
+  documents: number;
 }
 
 export interface BankAccountFact {
@@ -84,6 +103,8 @@ export interface YearEndFacts {
   vat: { registered: boolean; filedTo: string | null };
   /** Customers with debt over 90 days late at year end. */
   debtorsOver90: { contactName: string; amount: Pence }[];
+  /** Those connected during the year, or with anything in the books for it. */
+  connected: ConnectedFact[];
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -276,7 +297,94 @@ export function yearEndChecks(f: YearEndFacts): YearEndCheck[] {
     items: old.map((o) => ({ label: o.contactName, amount: o.amount })),
   });
 
+  connectedChecks(f).forEach(add);
+
   return checks;
+}
+
+/**
+ * Money with connected companies is where a small company's accounts most often
+ * go wrong, and nothing in the books can prove any of it, so these ask rather
+ * than fail. Each names its companies and amounts in the detail, because an
+ * acknowledgement lapses when the detail changes.
+ */
+function connectedChecks({ connected, year }: YearEndFacts): YearEndCheck[] {
+  const none = "No connected companies in the year.";
+  const page = "/company/connected";
+  const statement = (c: ConnectedFact) => `${page}/${c.id}?from=${year.start}&to=${year.end}`;
+
+  const owing = connected.filter((c) => c.owedToUs !== 0 || c.owedByUs !== 0);
+  const owed = (c: ConnectedFact) =>
+    [
+      c.owedToUs !== 0 && `${c.name} owes us ${formatPence(c.owedToUs)}`,
+      c.owedByUs !== 0 && `we owe ${c.name} ${formatPence(c.owedByUs)}`,
+    ].filter(Boolean);
+  const unsigned = owing.filter((c) => !c.agreementOnFile);
+  const held = connected.filter((c) => c.invested !== 0 || c.owedToUs !== 0);
+  const worth = (c: ConnectedFact) =>
+    `${c.name} (${[
+      c.invested !== 0 && `shares ${formatPence(c.invested)}`,
+      c.owedToUs !== 0 && `loan ${formatPence(c.owedToUs)}`,
+    ]
+      .filter(Boolean)
+      .join(", ")})`;
+
+  return [
+    {
+      key: "connected_balances_agreed",
+      label: "Balances agreed with connected companies",
+      status: owing.length ? "WARN" : "PASS",
+      detail: owing.length
+        ? `At ${year.end}: ${owing.flatMap(owed).join("; ")}. Send each its statement and check that its books say the same.`
+        : connected.length
+          ? "Nothing owed either way at the year end."
+          : none,
+      link: page,
+      items: owing.map((c) => ({ label: `Statement with ${c.name}`, link: statement(c) })),
+    },
+    {
+      key: "connected_loan_agreements",
+      label: "Loan agreements with connected companies on file",
+      status: unsigned.length ? "WARN" : "PASS",
+      detail: unsigned.length
+        ? `No signed agreement on file for ${unsigned.map((c) => c.name).join(", ")}. Attach it on the company's page.`
+        : owing.length
+          ? "On file for every company with a loan."
+          : connected.length
+            ? "No loans at the year end."
+            : none,
+      link: page,
+      items: unsigned.map((c) => ({ label: c.name, link: statement(c) })),
+    },
+    {
+      key: "connected_values_reviewed",
+      label: "Investments in and loans to connected companies still worth their book value",
+      status: held.length ? "WARN" : "PASS",
+      detail: held.length
+        ? `${held.map(worth).join("; ")}. Decide with the accountant whether each could be recovered in full; if not, the value has to be written down.`
+        : connected.length
+          ? "No shares in or loans to connected companies at the year end."
+          : none,
+      link: page,
+    },
+    {
+      key: "connected_details_given",
+      label: "Connected company details given to the accountant",
+      status: connected.length ? "WARN" : "PASS",
+      detail: connected.length
+        ? `${connected
+            .map((c) => `${c.name} (${plural(c.entries, "journal")}, ${plural(c.documents, "invoice or bill", "invoices and bills")})`)
+            .join("; ")}. Send the schedule: some of it may have to be disclosed in the accounts.`
+        : none,
+      link: page,
+      downloads: connected.length
+        ? (["pdf", "csv"] as const).map((type) => ({
+            label: `Schedule (${type.toUpperCase()})`,
+            href: `/api/books/year-end/${year.end}/connected-companies/${type}`,
+          }))
+        : undefined,
+    },
+  ];
 }
 
 export interface Acknowledgement {

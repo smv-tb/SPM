@@ -5,6 +5,7 @@ import {
   yearEndChecks,
   yearsToList,
   type CheckKey,
+  type ConnectedFact,
   type YearEndFacts,
 } from "@/lib/accounting/year-end";
 
@@ -26,6 +27,7 @@ const clean = (): YearEndFacts => ({
   corporationTaxPosted: true,
   vat: { registered: false, filedTo: null },
   debtorsOver90: [],
+  connected: [],
 });
 
 const statusOf = (f: YearEndFacts, key: CheckKey) => yearEndChecks(f).find((c) => c.key === key)!.status;
@@ -48,6 +50,10 @@ describe("yearEndChecks", () => {
       "corporation_tax_accrued",
       "vat_returns_filed",
       "old_debtors_reviewed",
+      "connected_balances_agreed",
+      "connected_loan_agreements",
+      "connected_values_reviewed",
+      "connected_details_given",
     ]);
   });
 
@@ -139,6 +145,44 @@ describe("yearEndChecks", () => {
 
     it("passes when not VAT registered", () => {
       expect(statusOf(clean(), "vat_returns_filed")).toBe("PASS");
+    });
+  });
+
+  describe("connected companies", () => {
+    const company = (over: Partial<ConnectedFact>): ConnectedFact => ({
+      id: "c1", name: "Acme", invested: 0, owedToUs: 0, owedByUs: 0, agreementOnFile: false, entries: 0, documents: 0, ...over,
+    });
+    const run = (...connected: ConnectedFact[]) => {
+      const checks = yearEndChecks({ ...clean(), connected });
+      return (key: CheckKey) => checks.find((c) => c.key === key)!;
+    };
+
+    it("asks for balances, agreements and values wherever money is outstanding", () => {
+      const at = run(company({ owedToUs: 1_100_00, invested: 250_00, entries: 3 }), company({ id: "c2", name: "Bolt", owedByUs: 200_00, agreementOnFile: true }));
+      expect(at("connected_balances_agreed")).toMatchObject({ status: "WARN", detail: expect.stringContaining("Acme owes us £1,100.00; we owe Bolt £200.00") });
+      expect(at("connected_balances_agreed").items?.[0].link).toBe("/company/connected/c1?from=2026-11-01&to=2027-10-31");
+      expect(at("connected_loan_agreements")).toMatchObject({ status: "WARN", detail: expect.stringContaining("for Acme.") });
+      // What we owe is not an asset, so it has no value to lose.
+      expect(at("connected_values_reviewed").detail).toMatch(/^Acme \(shares £250\.00, loan £1,100\.00\)\. /);
+      expect(at("connected_details_given").detail).toContain("Acme (3 journals, 0 invoices and bills); Bolt (0 journals");
+      expect(at("connected_details_given").downloads?.map((d) => d.href)).toEqual([
+        "/api/books/year-end/2027-10-31/connected-companies/pdf",
+        "/api/books/year-end/2027-10-31/connected-companies/csv",
+      ]);
+    });
+
+    it("still wants the accountant told of one with nothing outstanding", () => {
+      const at = run(company({}));
+      expect(at("connected_details_given").status).toBe("WARN");
+      expect(["connected_balances_agreed", "connected_loan_agreements", "connected_values_reviewed"].map((k) => at(k as CheckKey).status)).toEqual(["PASS", "PASS", "PASS"]);
+    });
+
+    it("asks again when the balance or the entries change", () => {
+      const before = run(company({ owedToUs: 100, entries: 1 }));
+      const after = run(company({ owedToUs: 200, entries: 2 }));
+      for (const key of ["connected_balances_agreed", "connected_values_reviewed", "connected_details_given"] as const) {
+        expect(after(key).detail).not.toBe(before(key).detail);
+      }
     });
   });
 

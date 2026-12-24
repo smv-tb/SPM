@@ -10,6 +10,7 @@ import { loadBankReconciliation } from "./bank-reconciliation-query";
 import { loadAgedDebtors } from "./aged-debtors-query";
 import { loadAgedCreditors } from "./aged-creditors-query";
 import { loadVatReturnContext } from "./vat-returns";
+import { loadConnectedFacts } from "./connected-schedule-query";
 import {
   buildChecklist,
   yearEndChecks,
@@ -124,7 +125,7 @@ export async function loadYearEndFacts(
   const end = toLedgerDate(year.end);
   const inYear = { gte: start, lte: end };
 
-  const [tb, banks, drafts, suspense, openingAdjustments, debtors, creditors, assets, schedules, tax, vat] = await Promise.all([
+  const [tb, banks, drafts, suspense, openingAdjustments, debtors, creditors, assets, schedules, tax, vat, connected] = await Promise.all([
     loadTrialBalance(db, end),
     db.bankAccount.findMany({ where: { isArchived: false }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     Promise.all([
@@ -149,6 +150,7 @@ export async function loadYearEndFacts(
       select: { id: true },
     }),
     loadVatReturnContext(db),
+    loadConnectedFacts(db, year),
   ]);
 
   const recs = await Promise.all(banks.map((b) => loadBankReconciliation(db, b.id, end)));
@@ -190,6 +192,7 @@ export async function loadYearEndFacts(
     corporationTaxPosted: tax !== null,
     vat: { registered: vat.vatRegistered, filedTo: vat.filedTo },
     debtorsOver90: debtors.rows.filter((r) => r.over90 > 0).map((r) => ({ contactName: r.contactName, amount: r.over90 })),
+    connected,
   };
 }
 
