@@ -6,7 +6,7 @@ WORKDIR /app
 
 RUN npm i -g corepack@0.36.0 && corepack enable && corepack prepare yarn@4.9.0 --activate
 
-COPY package.json yarn.lock .yarnrc.yml .yarn ./
+COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn install --immutable
 
 COPY . .
@@ -63,7 +63,7 @@ COPY --from=builder /app/.next/static /app/.next/static
 # never ship to the server.
 RUN rm -rf /app/node_modules
 
-COPY package.json yarn.lock .yarnrc.yml .yarn ./
+COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn workspaces focus --all --production && yarn cache clean --all
 
 # Generate the Prisma client here, as root, so the container needs no write

@@ -1,4 +1,6 @@
 node_modules
+# Yarn's local install state (git-ignored, so absent from a fresh clone); Corepack supplies Yarn.
+.yarn
 .git
 .gitignore
 .claude
