@@ -63,7 +63,6 @@ pnpm-debug.log*
 /docs/*/ROADMAP.md
 /tests/
 /playwright.config.ts
-/prisma/checks/
 /scripts/check-users.ts
 /scripts/remove-resource.ts
 /scripts/parse-ods.ts
