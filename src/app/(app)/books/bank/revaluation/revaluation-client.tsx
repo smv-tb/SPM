@@ -58,7 +58,7 @@ export function RevaluationClient({ date, today, balances, offers, runs, exchang
     const rate = readRate(entry(c).rate);
     if (rate !== null) rates.set(c, rate);
   }
-  const preview = new Map(revalue(balances, rates).map((b) => [b.accountId, b]));
+  const preview = new Map(revalue(balances, rates).map((b) => [b.key, b]));
   const complete = currencies.length > 0 && rates.size === currencies.length;
   const total = sumPence([...preview.values()].map((b) => b.difference));
   const future = date > today;
@@ -97,7 +97,7 @@ export function RevaluationClient({ date, today, balances, offers, runs, exchang
     <>
       <Topbar
         title="Restate foreign balances"
-        subtitle="What money held in other currencies is worth in pounds at a period end"
+        subtitle="What money held or owed in other currencies is worth in pounds at a period end"
         breadcrumbs={[
           { label: "Accounting", href: "/books" },
           { label: "Bank", href: "/books/bank" },
@@ -119,7 +119,7 @@ export function RevaluationClient({ date, today, balances, offers, runs, exchang
               />
             </div>
             <p className="text-sm text-muted-foreground max-w-xl">
-              The difference is posted to {exchangeAccount} on this day and reversed the day after. The bank balance in its
+              The difference is posted to {exchangeAccount} on this day and reversed the day after. The balance in its
               own currency does not change.
             </p>
           </CardContent>
@@ -207,9 +207,9 @@ export function RevaluationClient({ date, today, balances, offers, runs, exchang
                   </thead>
                   <tbody className="divide-y divide-border">
                     {balances.map((b) => {
-                      const p = preview.get(b.accountId);
+                      const p = preview.get(b.key);
                       return (
-                        <tr key={b.accountId}>
+                        <tr key={b.key}>
                           <td className="px-5 py-3">
                             {b.code} {b.name}
                           </td>

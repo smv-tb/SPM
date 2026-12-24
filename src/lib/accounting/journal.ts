@@ -43,6 +43,8 @@ export interface AccountRef {
   currency?: string | null;
   /** One of the accounts for connected companies: each line must say which. */
   perCompany?: boolean;
+  /** One of those two for loans, which are in the currency agreed with the company. */
+  holdsLoans?: boolean;
 }
 
 export interface JournalValidationContext {

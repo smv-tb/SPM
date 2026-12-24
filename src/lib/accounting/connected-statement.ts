@@ -1,3 +1,4 @@
+import { BASE_CURRENCY } from "@/lib/currency";
 import { escapeCsvCell } from "@/lib/export-csv";
 import { fromPence, type Pence } from "@/lib/money";
 import type { AccountLedgerPage } from "./account-ledger";
@@ -29,6 +30,10 @@ export interface StatementMovement {
 export interface StatementSection {
   key: ConnectedRole | "OTHER";
   title: string;
+  /** What every amount in it is in: loans with some companies are agreed in another currency. */
+  currency: string;
+  /** Then, what our books hold the closing balance at in pounds. */
+  closingSterling: Pence | null;
   opening: Pence | null;
   closing: Pence | null;
   movements: StatementMovement[];
@@ -43,12 +48,13 @@ export interface ConnectedStatement {
   sections: StatementSection[];
 }
 
-export function sectionTitle(key: StatementSection["key"], us: string, them: string): string {
+export function sectionTitle(key: StatementSection["key"], us: string, them: string, currency = BASE_CURRENCY): string {
+  const unit = currency === BASE_CURRENCY ? "" : `, in ${currency}`;
   switch (key) {
     case "OWED_BY":
-      return `Owed by ${them} to ${us}`;
+      return `Owed by ${them} to ${us}${unit}`;
     case "OWED_TO":
-      return `Owed by ${us} to ${them}`;
+      return `Owed by ${us} to ${them}${unit}`;
     case "INVESTMENT":
       return `Shares in ${them} held by ${us}, at cost`;
     case "OTHER":
@@ -73,15 +79,19 @@ function movement(row: AccountLedgerRow, sign: 1 | -1, balance: Pence | null, ac
 export function balanceSection(
   role: ConnectedRole,
   title: string,
-  ledger: AccountLedgerPage<AccountLedgerRow>
+  ledger: AccountLedgerPage<AccountLedgerRow>,
+  /** When the ledger given is in the loan's own currency: which, and its closing debit balance in pounds. */
+  foreign: { currency: string; closingSterling: Pence } | null = null
 ): StatementSection | null {
-  if (ledger.openingBalance === 0 && ledger.rows.length === 0) return null;
+  if (ledger.openingBalance === 0 && ledger.rows.length === 0 && !foreign?.closingSterling) return null;
   const sign = role === "OWED_TO" ? -1 : 1;
   // `0 +` so that nothing owed is plain zero, never minus zero.
   const natural = (pence: Pence) => 0 + pence * sign;
   return {
     key: role,
     title,
+    currency: foreign?.currency ?? BASE_CURRENCY,
+    closingSterling: foreign && natural(foreign.closingSterling),
     opening: natural(ledger.openingBalance),
     closing: natural(ledger.closingBalance),
     movements: ledger.rows.map((r) => movement(r, sign, natural(r.balance))),
@@ -93,16 +103,22 @@ export function otherSection(
   rows: (AccountLedgerRow & { sign: 1 | -1; account: string })[]
 ): StatementSection | null {
   if (rows.length === 0) return null;
-  return { key: "OTHER", title, opening: null, closing: null, movements: rows.map((r) => movement(r, r.sign, null, r.account)) };
+  return { key: "OTHER", title, currency: BASE_CURRENCY, closingSterling: null, opening: null, closing: null, movements: rows.map((r) => movement(r, r.sign, null, r.account)) };
 }
 
+/** The line that ties a loan in another currency to the ledger. */
+export const IN_POUNDS = "In the books, in pounds";
+
 export const STATEMENT_COLUMNS = ["Added", "Taken off", "Balance"];
+
+export const amountsNote = (sections: StatementSection[]): string =>
+  `Amounts are in pounds sterling${sections.some((s) => s.currency !== BASE_CURRENCY) ? " unless a heading names another currency" : ""}.`;
 
 /** What the statement leaves out, and the terms, in words. */
 export function statementNote(statement: ConnectedStatement): string {
   return [
     statement.sections.length === 0 ? `Nothing was owed or recorded with ${statement.companyName} in this period.` : null,
-    "Amounts are in pounds sterling. Unpaid invoices and bills between the two companies are not included.",
+    `${amountsNote(statement.sections)} Unpaid invoices and bills between the two companies are not included.`,
     statement.loanTerms ? `Loan terms: ${statement.loanTerms}` : null,
   ]
     .filter(Boolean)
@@ -137,8 +153,12 @@ export function connectedStatementCsv(statement: ConnectedStatement, us: string)
   return parts.join("");
 }
 
-/** A section as printable rows; `nested` when it sits under a heading of its own. */
+/**
+ * A section as printable rows; `nested` when it sits under a heading of its
+ * own, in our accountant's schedule, which also needs a foreign loan in pounds.
+ */
 export function sectionRows(s: StatementSection, period: { from: string; to: string }, nested = false): ReportRow[] {
+  const unit = s.currency === BASE_CURRENCY ? {} : { currency: s.currency };
   return [
     { kind: nested ? "group" : "section", label: s.title, code: null, amounts: [] },
     ...(s.opening === null
@@ -149,6 +169,7 @@ export function sectionRows(s: StatementSection, period: { from: string; to: str
             label: `Opening balance at ${formatInvoiceDate(period.from)}`,
             code: null,
             amounts: [null, null, s.opening],
+            ...unit,
           },
         ]),
     ...s.movements.map<ReportRow>((m) => ({
@@ -156,6 +177,7 @@ export function sectionRows(s: StatementSection, period: { from: string; to: str
       label: [formatInvoiceDate(m.date), m.number === null ? null : `#${m.number}`, m.description].filter(Boolean).join("  "),
       code: null,
       amounts: [m.added || null, m.takenOff || null, m.balance],
+      ...unit,
     })),
     ...(s.closing === null
       ? []
@@ -165,8 +187,12 @@ export function sectionRows(s: StatementSection, period: { from: string; to: str
             label: `Closing balance at ${formatInvoiceDate(period.to)}`,
             code: null,
             amounts: [null, null, s.closing],
+            ...unit,
           },
         ]),
+    ...(nested && s.closingSterling !== null
+      ? [{ kind: "line" as const, label: IN_POUNDS, code: null, amounts: [null, null, s.closingSterling] }]
+      : []),
   ];
 }
 

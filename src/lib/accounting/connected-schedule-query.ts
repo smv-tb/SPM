@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { toPence, type Pence } from "@/lib/money";
 import { loadAgedCreditors } from "./aged-creditors-query";
 import { loadAgedDebtors } from "./aged-debtors-query";
-import { NOTHING, balancesByCompany, type CompanyBalances } from "./connected-companies";
+import { NOTHING, balancesByCompany, type CompanyBalances, type SterlingBalance } from "./connected-companies";
 import type { ConnectedRole } from "./connected-company";
 import { totalOf, type ConnectedSchedule, type ScheduleCompany } from "./connected-schedule";
 import { loadConnectedStatement } from "./connected-statement-query";
@@ -73,7 +73,7 @@ async function companiesInYear(db: Db, year: Year) {
     }),
     tradeByContact(db, companies.flatMap((c) => c.contactId ?? []), year),
   ]);
-  const holds = (b?: CompanyBalances) => b !== undefined && (b.invested !== 0 || b.owedToUs !== 0 || b.owedByUs !== 0);
+  const holds = (b?: CompanyBalances) => b !== undefined && (b.invested !== 0 || b.owedToUs !== 0 || b.owedByUs !== 0 || Boolean(b.foreign?.owedToUs || b.foreign?.owedByUs));
   return companies
     .map((company) => ({
       company,
@@ -100,7 +100,7 @@ export async function loadConnectedFacts(db: Db, year: Year): Promise<ConnectedF
   }));
 }
 
-const TOTALS: [ConnectedRole, keyof CompanyBalances][] = [
+const TOTALS: [ConnectedRole, SterlingBalance][] = [
   ["INVESTMENT", "invested"],
   ["OWED_BY", "owedToUs"],
   ["OWED_TO", "owedByUs"],

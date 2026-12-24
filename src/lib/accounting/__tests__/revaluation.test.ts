@@ -3,8 +3,8 @@ import { toRate } from "@/lib/currency";
 import { journalTotals, reverseLines, validateJournal } from "@/lib/accounting/journal";
 import { revalue, revaluationLines, type ForeignBalance } from "@/lib/accounting/revaluation";
 
-const naira: ForeignBalance = { accountId: "ngn", code: "1220", name: "Naira", currency: "NGN", foreign: 100_000_000, sterling: 500_00 };
-const dollars: ForeignBalance = { accountId: "usd", code: "1230", name: "Dollars", currency: "USD", foreign: -125_00, sterling: -90_00 };
+const naira: ForeignBalance = { key: "ngn", accountId: "ngn", code: "1220", name: "Naira", currency: "NGN", foreign: 100_000_000, sterling: 500_00 };
+const dollars: ForeignBalance = { key: "usd", accountId: "usd", code: "1230", name: "Dollars", currency: "USD", foreign: -125_00, sterling: -90_00 };
 const at = (ngn: string, usd = "1.25") => new Map([["NGN", toRate(ngn)], ["USD", toRate(usd)]]);
 
 describe("revalue", () => {
@@ -38,6 +38,13 @@ describe("revaluationLines", () => {
     expect(journalTotals(lines).difference).toBe(0);
     expect(lines.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
       ["ngn", 125_00, 0], ["8100", 0, 125_00], ["usd", 0, 10_00], ["8100", 10_00, 0],
+    ]);
+  });
+
+  it("names the company on a loan's line, and only there", () => {
+    const loan: ForeignBalance = { ...naira, key: "1310:c1", accountId: "1310", connectedCompanyId: "c1" };
+    expect(revaluationLines(revalue([loan, naira], at("1600")), "8100").map((l) => [l.accountId, l.connectedCompanyId])).toEqual([
+      ["1310", "c1"], ["8100", undefined], ["ngn", undefined], ["8100", undefined],
     ]);
   });
 

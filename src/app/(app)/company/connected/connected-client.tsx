@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { formatMoney } from "@/lib/currency";
 import { formatPence, sumPence } from "@/lib/money";
 import { describeConnection } from "@/lib/accounting/connected-company";
 import type { SerializedConnectedCompany } from "@/lib/accounting/connected-companies";
@@ -30,6 +31,12 @@ export function ConnectedClient({ companies, contacts, accounts, canEdit }: Prop
   ) : null;
   const amount = (value: number) => (value === 0 ? "—" : formatPence(value));
 
+  // Under the pounds, what is really owed when the loan is in another currency.
+  const abroad = ({ foreign }: SerializedConnectedCompany, key: "owedToUs" | "owedByUs") =>
+    foreign && foreign[key] !== 0 ? (
+      <span className="block text-xs text-muted-foreground">{formatMoney(foreign[key], foreign.currency)}</span>
+    ) : null;
+
   return (
     <>
       <Topbar
@@ -44,7 +51,7 @@ export function ConnectedClient({ companies, contacts, accounts, canEdit }: Prop
           something. Record it from the bank line when you reconcile. The balances here come from those entries. Open a company for its statement and paperwork.
         </p>
         <Card>
-          <CardContent className="p-0 overflow-x-auto">
+          <CardContent className="relative p-0 overflow-x-auto">
             {companies.length === 0 ? (
               <EmptyState
                 icon={Building2}
@@ -83,8 +90,8 @@ export function ConnectedClient({ companies, contacts, accounts, canEdit }: Prop
                       </td>
                       <td className="px-3 py-3">{describeConnection(c)}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{amount(c.invested)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{amount(c.owedToUs)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{amount(c.owedByUs)}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{amount(c.owedToUs)}{abroad(c, "owedToUs")}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{amount(c.owedByUs)}{abroad(c, "owedByUs")}</td>
                       {canEdit && (
                         <td className="px-5 py-3 text-right">
                           <Button variant="ghost" size="sm" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}>

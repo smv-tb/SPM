@@ -3,8 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { ConnectedMoneyForm } from "../ConnectedMoneyForm";
 
 const companies = [
-  { id: "sub", name: "Acme Overseas Ltd", relationship: "SUBSIDIARY" as const },
-  { id: "sis", name: "Bolt Ltd", relationship: "COMMON_OWNER" as const },
+  { id: "sub", name: "Acme Overseas Ltd", relationship: "SUBSIDIARY" as const, loanCurrency: "GBP" },
+  { id: "sis", name: "Bolt Ltd", relationship: "COMMON_OWNER" as const, loanCurrency: "GBP" },
 ];
 const line = { id: "l1", amount: -100_000, description: "ACME", connectedCompany: { id: "sub" } };
 
@@ -44,5 +44,25 @@ describe("ConnectedMoneyForm", () => {
     expect(screen.getByRole("status").textContent).toContain("£0.50");
     fireEvent.click(record());
     expect(onSubmit).toHaveBeenCalledWith({ companyId: "sub", kind: "LOAN_GIVEN", memo: null, exchangeRate: "2000", rateSource: "Bank" });
+  });
+
+  it("asks how much of a loan agreed in another currency it was, but not for shares", () => {
+    const abroad = companies.map((c) => ({ ...c, loanCurrency: "NGN" }));
+    const { onSubmit, record } = show({ companies: abroad });
+    fireEvent.click(screen.getByLabelText(/Buying shares/));
+    expect(screen.queryByLabelText(/NGN/)).toBeNull();
+    expect(record().disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText(/A loan to them/));
+    expect(record().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Amount of the loan (NGN)"), { target: { value: "2000000" } });
+    expect(screen.getByRole("status").textContent).toContain("£1,000.00");
+    fireEvent.click(record());
+    expect(onSubmit).toHaveBeenCalledWith({ companyId: "sub", kind: "LOAN_GIVEN", memo: null, loanAmount: "2000000" });
+  });
+
+  it("does not ask when the account is already in the loan's currency", () => {
+    show({ companies: companies.map((c) => ({ ...c, loanCurrency: "NGN" })), currency: "NGN" });
+    fireEvent.click(screen.getByLabelText(/A loan to them/));
+    expect(screen.queryByLabelText("Amount of the loan (NGN)")).toBeNull();
   });
 });

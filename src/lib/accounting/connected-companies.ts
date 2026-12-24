@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { MoneyError, formatPence, fromPence, toPence, type Pence } from "@/lib/money";
+import { BASE_CURRENCY, isForeignCurrency } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { attachmentColumns } from "./attachment-file";
 import { MAX_DOCUMENTS_PER_COMPANY, type ConnectedRole, type DocumentKind, type Relationship } from "./connected-company";
@@ -28,6 +29,8 @@ export interface ConnectedCompanyInput {
   connectedFrom?: string | null;
   connectedTo?: string | null;
   contactId?: string | null;
+  /** What loans with it are agreed in; sterling when omitted. */
+  loanCurrency?: string;
   /** Printed on its statement, unlike `notes`. */
   loanTerms?: string | null;
   notes?: string | null;
@@ -38,6 +41,8 @@ export interface CompanyBalances {
   invested: Pence;
   owedToUs: Pence;
   owedByUs: Pence;
+  /** The same two in the currency loans with it are agreed in; null when that is sterling. */
+  foreign: { currency: string; owedToUs: number; owedByUs: number } | null;
 }
 
 export interface SerializedConnectedCompany extends CompanyBalances {
@@ -51,6 +56,7 @@ export interface SerializedConnectedCompany extends CompanyBalances {
   connectedTo: string | null;
   contactId: string | null;
   contactName: string | null;
+  loanCurrency: string;
   loanTerms: string | null;
   notes: string | null;
   isArchived: boolean;
@@ -80,6 +86,10 @@ function columns(input: ConnectedCompanyInput) {
   if (connectedFrom && connectedTo && connectedTo < connectedFrom) {
     throw new AccountingError("INVALID_DATE", "The connection cannot end before it starts", 422);
   }
+  const loanCurrency = input.loanCurrency ?? BASE_CURRENCY;
+  if (loanCurrency !== BASE_CURRENCY && !isForeignCurrency(loanCurrency)) {
+    throw new AccountingError("UNSUPPORTED_CURRENCY", `${loanCurrency} is not a currency the books can record`, 422);
+  }
   return {
     name: input.name.trim(),
     country: input.country.trim(),
@@ -89,6 +99,7 @@ function columns(input: ConnectedCompanyInput) {
     connectedFrom,
     connectedTo,
     contactId: input.contactId || null,
+    loanCurrency,
     loanTerms: input.loanTerms?.trim() || null,
     notes: input.notes?.trim() || null,
   };
@@ -149,12 +160,14 @@ export async function updateConnectedCompany(
     connectedFrom: existing.connectedFrom && ledgerDateKey(existing.connectedFrom),
     connectedTo: existing.connectedTo && ledgerDateKey(existing.connectedTo),
     contactId: existing.contactId,
+    loanCurrency: existing.loanCurrency,
     loanTerms: existing.loanTerms,
     notes: existing.notes,
     ...fields,
   });
 
-  const { invested, owedToUs, owedByUs } = await companyBalances(tx, id);
+  if (data.loanCurrency !== existing.loanCurrency) await checkLoanCurrency(tx, existing, data.loanCurrency);
+  const { invested, owedToUs, owedByUs, foreign } = await companyBalances(tx, id);
   if (invested !== 0 && data.relationship !== "SUBSIDIARY") {
     throw new AccountingError(
       "STILL_INVESTED",
@@ -162,7 +175,7 @@ export async function updateConnectedCompany(
       409
     );
   }
-  if (isArchived && !existing.isArchived && (invested !== 0 || owedToUs !== 0 || owedByUs !== 0)) {
+  if (isArchived && !existing.isArchived && (invested !== 0 || owedToUs !== 0 || owedByUs !== 0 || foreign?.owedToUs || foreign?.owedByUs)) {
     throw new AccountingError(
       "BALANCE_LEFT",
       `${existing.name} still has a balance in the books; clear it before archiving`,
@@ -180,6 +193,25 @@ export async function updateConnectedCompany(
     after: updated,
   });
   return updated;
+}
+
+/** The same rule as the trigger: an entry in the wrong currency has to be reversed first. */
+async function checkLoanCurrency(tx: Tx, company: { id: string; name: string; loanCurrency: string }, wanted: string) {
+  const left = await tx.journalLine.count({
+    where: {
+      connectedCompanyId: company.id,
+      account: { connectedRole: { in: ["OWED_BY", "OWED_TO"] } },
+      ...(wanted === BASE_CURRENCY ? {} : { OR: [{ currency: null }, { currency: { not: wanted } }] }),
+      NOT: { entry: { status: "POSTED", OR: [{ reversesId: { not: null } }, { reversedBy: { is: { status: "POSTED" } } }] } },
+    },
+  });
+  if (left > 0) {
+    throw new AccountingError(
+      "HAS_OTHER_CURRENCY",
+      `Loans with ${company.name} are already recorded in ${company.loanCurrency}. If that was a mistake, unmatch and reverse those entries, change this, then record them again`,
+      409
+    );
+  }
 }
 
 /** For one added by mistake: with anything in the books it is archived instead. */
@@ -261,8 +293,10 @@ export async function removeCompanyDocument(tx: Tx, companyId: string, documentI
   });
 }
 
-export const NOTHING: CompanyBalances = { invested: 0, owedToUs: 0, owedByUs: 0 };
-const BALANCE_OF: Record<ConnectedRole, keyof CompanyBalances> = {
+export const NOTHING: CompanyBalances = { invested: 0, owedToUs: 0, owedByUs: 0, foreign: null };
+/** The balances that are in pounds. */
+export type SterlingBalance = Exclude<keyof CompanyBalances, "foreign">;
+const BALANCE_OF: Record<ConnectedRole, SterlingBalance> = {
   INVESTMENT: "invested",
   OWED_BY: "owedToUs",
   OWED_TO: "owedByUs",
@@ -270,13 +304,16 @@ const BALANCE_OF: Record<ConnectedRole, keyof CompanyBalances> = {
 
 /** Each company's balances from the posted ledger, by company id; all of it, or up to a day. */
 export async function balancesByCompany(
-  db: Pick<Tx, "journalLine" | "ledgerAccount">,
+  db: Reader,
   { companyId, asAt }: { companyId?: string; asAt?: Date } = {}
 ): Promise<Map<string, CompanyBalances>> {
-  const accounts = await db.ledgerAccount.findMany({
-    where: { connectedRole: { not: null } },
-    select: { id: true, connectedRole: true },
-  });
+  const [accounts, abroad] = await Promise.all([
+    db.ledgerAccount.findMany({ where: { connectedRole: { not: null } }, select: { id: true, connectedRole: true } }),
+    db.connectedCompany.findMany({
+      where: { loanCurrency: { not: BASE_CURRENCY }, ...(companyId ? { id: companyId } : {}) },
+      select: { id: true, loanCurrency: true },
+    }),
+  ]);
   const roleOf = new Map(accounts.map((a) => [a.id, a.connectedRole!]));
   const sums = await db.journalLine.groupBy({
     by: ["connectedCompanyId", "accountId"],
@@ -285,15 +322,22 @@ export async function balancesByCompany(
       connectedCompanyId: companyId ?? { not: null },
       entry: { status: "POSTED", ...(asAt ? { date: { lte: asAt } } : {}) },
     },
-    _sum: { debit: true, credit: true },
+    _sum: { debit: true, credit: true, currencyAmount: true },
   });
-  const result = new Map<string, CompanyBalances>();
+  const result = new Map<string, CompanyBalances>(
+    abroad.map((c) => [c.id, { ...NOTHING, foreign: { currency: c.loanCurrency, owedToUs: 0, owedByUs: 0 } }])
+  );
   for (const s of sums) {
     const role = roleOf.get(s.accountId)!;
     const net = toPence(s._sum.debit ?? 0) - toPence(s._sum.credit ?? 0);
     const balances = result.get(s.connectedCompanyId!) ?? { ...NOTHING };
     // What we owe is a credit balance; `0 -` so that nothing is plain zero.
-    balances[BALANCE_OF[role]] = role === "OWED_TO" ? 0 - net : net;
+    const key = BALANCE_OF[role];
+    balances[key] = role === "OWED_TO" ? 0 - net : net;
+    if (balances.foreign && key !== "invested") {
+      const units = toPence(s._sum.currencyAmount ?? 0);
+      balances.foreign[key] = role === "OWED_TO" ? 0 - units : units;
+    }
     result.set(s.connectedCompanyId!, balances);
   }
   return result;
@@ -326,6 +370,7 @@ export async function listConnectedCompanies(
     connectedTo: c.connectedTo && ledgerDateKey(c.connectedTo),
     contactId: c.contactId,
     contactName: c.contact?.name ?? null,
+    loanCurrency: c.loanCurrency,
     loanTerms: c.loanTerms,
     notes: c.notes,
     isArchived: c.isArchived,
@@ -338,7 +383,7 @@ export async function companiesByName(db: Pick<Tx, "connectedCompany">) {
   const companies = await db.connectedCompany.findMany({
     where: { isArchived: false },
     orderBy: { name: "asc" },
-    select: { id: true, name: true, relationship: true, contact: { select: { name: true } } },
+    select: { id: true, name: true, relationship: true, loanCurrency: true, contact: { select: { name: true } } },
   });
   return companies.map(({ contact, ...c }) => ({ ...c, names: contact ? [c.name, contact.name] : [c.name] }));
 }

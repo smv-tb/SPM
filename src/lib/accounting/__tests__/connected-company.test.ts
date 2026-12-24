@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { companyNamedIn, kindsFor } from "../connected-company";
+import { MONEY_KINDS, companyNamedIn, isLoanKind, kindsFor, releasedSterling } from "../connected-company";
 import { isBillAccount } from "../bill";
 
 describe("kindsFor", () => {
@@ -40,4 +40,31 @@ describe("companyNamedIn", () => {
 it("a bill cannot be booked to an account kept for connected companies", () => {
   expect(isBillAccount({ code: "1310", type: "ASSET", connectedRole: "OWED_BY" })).toBe(false);
   expect(isBillAccount({ code: "1310", type: "ASSET", connectedRole: null })).toBe(true);
+});
+
+describe("releasedSterling", () => {
+  const owed = { foreign: 1_000_000_00, sterling: 500_01 };
+
+  it("takes off the share repaid, to the nearest penny", () => {
+    expect(releasedSterling(owed, 400_000_00)).toBe(200_00);
+    expect(releasedSterling(owed, 500_000_00)).toBe(250_01);
+  });
+
+  it("leaves nothing behind when the last of it is repaid in parts", () => {
+    let { foreign, sterling } = owed;
+    for (const part of [333_333_33, 333_333_33, 333_333_34]) {
+      const off = releasedSterling({ foreign, sterling }, part);
+      foreign -= part;
+      sterling -= off;
+    }
+    expect([foreign, sterling]).toEqual([0, 0]);
+  });
+
+  it("is exact on sums too large to multiply as numbers", () => {
+    expect(releasedSterling({ foreign: 9_000_000_000_000_00, sterling: 4_500_000_000_03 }, 3_000_000_000_000_00)).toBe(1_500_000_000_01);
+  });
+});
+
+it("counts loans and repayments as in the loan's currency, not shares or dividends", () => {
+  expect(MONEY_KINDS.filter((k) => !isLoanKind(k)).sort()).toEqual(["DIVIDEND", "SHARES_BOUGHT"]);
 });

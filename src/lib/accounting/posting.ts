@@ -3,7 +3,7 @@ import { fromPence, toPence } from "@/lib/money";
 import { BASE_CURRENCY, fromRate } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { ledgerDateKey } from "./dates";
-import { AccountingError } from "./errors";
+import { AccountingError, type JournalProblem } from "./errors";
 import {
   allocateJournalNumber,
   reverseLines,
@@ -47,7 +47,7 @@ async function loadAccounts(tx: Tx, lines: JournalLineDraft[]): Promise<Map<stri
   return new Map(
     accounts.map(({ bankAccount, connectedRole, ...a }) => [
       a.id,
-      { ...a, perCompany: connectedRole !== null, currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
+      { ...a, perCompany: connectedRole !== null, holdsLoans: connectedRole === "OWED_BY" || connectedRole === "OWED_TO", currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
     ])
   );
 }
@@ -58,17 +58,27 @@ function throwIfProblems(problems: ReturnType<typeof validateJournal>, verb: str
   }
 }
 
-/** A company that is not there is a problem on its line, not a database error. */
-async function checkCompanies(tx: Tx, lines: JournalLineDraft[]): Promise<void> {
+/** A company that is not there, or whose loans are in another currency, is a problem on its line, not a database error. */
+async function checkCompanies(tx: Tx, lines: JournalLineDraft[], accounts: ReadonlyMap<string, AccountRef>): Promise<void> {
   const ids = [...new Set(lines.flatMap((l) => (l.connectedCompanyId ? [l.connectedCompanyId] : [])))];
   if (ids.length === 0) return;
-  const known = new Set((await tx.connectedCompany.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((c) => c.id));
+  const companies = await tx.connectedCompany.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, loanCurrency: true } });
+  const known = new Map(companies.map((c) => [c.id, c]));
   throwIfProblems(
-    lines.flatMap((l, i) =>
-      l.connectedCompanyId && !known.has(l.connectedCompanyId)
-        ? [{ code: "UNKNOWN_COMPANY" as const, message: "That connected company does not exist", line: i + 1 }]
-        : []
-    ),
+    lines.flatMap<JournalProblem>((l, i) => {
+      if (!l.connectedCompanyId) return [];
+      const company = known.get(l.connectedCompanyId);
+      if (!company) return [{ code: "UNKNOWN_COMPANY", message: "That connected company does not exist", line: i + 1 }];
+      const { name, loanCurrency } = company;
+      if (loanCurrency === BASE_CURRENCY || !accounts.get(l.accountId)?.holdsLoans || l.foreign?.currency === loanCurrency) return [];
+      return [
+        {
+          code: "COMPANY_CURRENCY",
+          message: `Loans with ${name} are in ${loanCurrency}: give the amount in ${loanCurrency} and the exchange rate`,
+          line: i + 1,
+        },
+      ];
+    }),
     "saved"
   );
 }
@@ -122,7 +132,7 @@ export async function createDraftJournal(tx: Tx, input: JournalInput, actor: Aud
     ),
     "saved"
   );
-  await checkCompanies(tx, input.lines);
+  await checkCompanies(tx, input.lines, accounts);
 
   const entry = await tx.journalEntry.create({
     data: {
@@ -157,7 +167,7 @@ export async function updateDraftJournal(tx: Tx, id: string, input: JournalInput
     validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
     "saved"
   );
-  await checkCompanies(tx, input.lines);
+  await checkCompanies(tx, input.lines, accounts);
 
   await tx.journalLine.deleteMany({ where: { entryId: id } });
   const updated = await tx.journalEntry.update({

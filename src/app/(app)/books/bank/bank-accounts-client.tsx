@@ -32,9 +32,11 @@ interface Props {
   /** 20xx ledger accounts with no credit card yet. */
   cardLedgerAccounts: BankAccountOption[];
   canSetUp: boolean;
+  /** Something is held or owed in another currency. */
+  hasForeign: boolean;
 }
 
-export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccounts, canSetUp }: Props) {
+export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccounts, canSetUp, hasForeign }: Props) {
   const router = useRouter();
   const [adding, setAdding] = useState<Kind | null>(null);
   const [name, setName] = useState("");
@@ -48,7 +50,6 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
   const [error, setError] = useState("");
 
   const foreign = adding === "BANK" && currency !== BASE_CURRENCY;
-  const hasForeign = accounts.some((a) => a.currency !== BASE_CURRENCY);
   const canAddBank = canSetUp && ledgerAccounts.length > 0;
   const canAddCard = canSetUp && cardLedgerAccounts.length > 0;
   const options = adding === "CREDIT_CARD" ? cardLedgerAccounts : ledgerAccounts;
@@ -189,7 +190,7 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
         )}
         {hasForeign && (
           <p className="text-sm text-muted-foreground">
-            At a period end, money in other currencies is brought to that day&apos;s rate:{" "}
+            At a period end, money held or owed in other currencies is brought to that day&apos;s rate:{" "}
             <Link href="/books/bank/revaluation" className="text-primary hover:underline">
               restate foreign balances
             </Link>

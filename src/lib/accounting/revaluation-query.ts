@@ -4,14 +4,58 @@ import { ledgerDateKey } from "./dates";
 import { amountIn } from "./foreign";
 import type { ForeignBalance } from "./revaluation";
 
-type Db = Pick<Prisma.TransactionClient, "bankAccount" | "journalLine" | "currencyRevaluation">;
+type Db = Pick<Prisma.TransactionClient, "bankAccount" | "connectedCompany" | "journalLine" | "ledgerAccount" | "currencyRevaluation">;
 
 /**
- * Every balance held in another currency at the end of a day, archived
+ * Every balance held in another currency at the end of a day: bank accounts,
+ * and loans with connected companies agreed in one. Archived
  * accounts included: one emptied years ago can still hold a few pounds of
  * exchange difference. Zero in both currencies is left out.
  */
 export async function loadForeignBalances(db: Db, asAt: Date): Promise<ForeignBalance[]> {
+  const [banks, loans] = await Promise.all([bankBalances(db, asAt), loanBalances(db, asAt)]);
+  return [...banks, ...loans]
+    .filter((b) => b.foreign !== 0 || b.sterling !== 0)
+    .sort((a, b) => a.code.localeCompare(b.code) || a.name.localeCompare(b.name));
+}
+
+async function loanBalances(db: Db, asAt: Date): Promise<ForeignBalance[]> {
+  const companies = await db.connectedCompany.findMany({
+    where: { loanCurrency: { not: BASE_CURRENCY } },
+    select: { id: true, name: true, loanCurrency: true },
+  });
+  if (companies.length === 0) return [];
+  const accounts = await db.ledgerAccount.findMany({
+    where: { connectedRole: { in: ["OWED_BY", "OWED_TO"] } },
+    select: { id: true, code: true, connectedRole: true },
+  });
+  const sums = await db.journalLine.groupBy({
+    by: ["connectedCompanyId", "accountId"],
+    where: {
+      connectedCompanyId: { in: companies.map((c) => c.id) },
+      accountId: { in: accounts.map((a) => a.id) },
+      entry: { status: "POSTED", date: { lte: asAt } },
+    },
+    _sum: { debit: true, credit: true, currencyAmount: true },
+  });
+  return sums.map((s) => {
+    const company = companies.find((c) => c.id === s.connectedCompanyId)!;
+    const account = accounts.find((a) => a.id === s.accountId)!;
+    const line = { debit: s._sum.debit ?? 0, credit: s._sum.credit ?? 0, currencyAmount: s._sum.currencyAmount };
+    return {
+      key: `${account.id}:${company.id}`,
+      accountId: account.id,
+      code: account.code,
+      name: `${account.connectedRole === "OWED_BY" ? "Owed by" : "Owed to"} ${company.name}`,
+      connectedCompanyId: company.id,
+      currency: company.loanCurrency,
+      foreign: amountIn(line, company.loanCurrency),
+      sterling: amountIn(line, BASE_CURRENCY),
+    };
+  });
+}
+
+async function bankBalances(db: Db, asAt: Date): Promise<ForeignBalance[]> {
   const accounts = await db.bankAccount.findMany({
     where: { currency: { not: BASE_CURRENCY } },
     select: { name: true, currency: true, ledgerAccountId: true, ledgerAccount: { select: { code: true } } },
@@ -23,11 +67,11 @@ export async function loadForeignBalances(db: Db, asAt: Date): Promise<ForeignBa
     _sum: { debit: true, credit: true, currencyAmount: true },
   });
   const byAccount = new Map(sums.map((s) => [s.accountId, s._sum]));
-  return accounts
-    .map((a) => {
+  return accounts.map((a) => {
       const sum = byAccount.get(a.ledgerAccountId);
       const line = { debit: sum?.debit ?? 0, credit: sum?.credit ?? 0, currencyAmount: sum?.currencyAmount ?? 0 };
       return {
+        key: a.ledgerAccountId,
         accountId: a.ledgerAccountId,
         code: a.ledgerAccount.code,
         name: a.name,
@@ -35,9 +79,7 @@ export async function loadForeignBalances(db: Db, asAt: Date): Promise<ForeignBa
         foreign: amountIn(line, a.currency),
         sterling: amountIn(line, BASE_CURRENCY),
       };
-    })
-    .filter((b) => b.foreign !== 0 || b.sterling !== 0)
-    .sort((a, b) => a.code.localeCompare(b.code));
+  });
 }
 
 export interface RevaluationRun {

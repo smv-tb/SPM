@@ -5,6 +5,7 @@ import { Download, FileText } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
+import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import { Topbar } from "@/components/layout/topbar";
@@ -13,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { describeConnection } from "@/lib/accounting/connected-company";
 import { documentMeta, listConnectedCompanies } from "@/lib/accounting/connected-companies";
-import { STATEMENT_COLUMNS } from "@/lib/accounting/connected-statement";
+import { IN_POUNDS, STATEMENT_COLUMNS, amountsNote } from "@/lib/accounting/connected-statement";
 import { loadConnectedStatement } from "@/lib/accounting/connected-statement-query";
 import { AccountingError } from "@/lib/accounting/errors";
 import { DocumentsPanel } from "./documents-panel";
@@ -63,7 +64,7 @@ export default async function ConnectedCompanyPage({ params, searchParams }: Pag
   const seesJournals = hasPermission(session, "books:view");
   const period = new URLSearchParams({ from: statement.from, to: statement.to });
   const download = (type: "csv" | "pdf") => `/api/company/connected-companies/${id}/statement/${type}?${period}`;
-  const amount = (value: number) => (value ? formatPence(value) : "");
+  const amount = (value: number, currency: string) => (value ? formatMoney(value, currency) : "");
 
   return (
     <>
@@ -153,7 +154,7 @@ export default async function ConnectedCompanyPage({ params, searchParams }: Pag
                       <td className="px-5 py-3 text-muted-foreground" colSpan={5}>
                         Opening balance at {formatDate(statement.from)}
                       </td>
-                      <td className="pl-3 pr-5 py-3 text-right tabular-nums font-medium">{formatPence(s.opening)}</td>
+                      <td className="pl-3 pr-5 py-3 text-right tabular-nums font-medium">{formatMoney(s.opening, s.currency)}</td>
                     </tr>
                   )}
                   {s.movements.map((m, i) => (
@@ -169,9 +170,9 @@ export default async function ConnectedCompanyPage({ params, searchParams }: Pag
                         )}
                       </td>
                       <td className="px-3 py-3">{m.description}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{amount(m.added)}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{amount(m.takenOff)}</td>
-                      <td className="pl-3 pr-5 py-3 text-right tabular-nums">{m.balance === null ? "" : formatPence(m.balance)}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{amount(m.added, s.currency)}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{amount(m.takenOff, s.currency)}</td>
+                      <td className="pl-3 pr-5 py-3 text-right tabular-nums">{m.balance === null ? "" : formatMoney(m.balance, s.currency)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -181,8 +182,16 @@ export default async function ConnectedCompanyPage({ params, searchParams }: Pag
                       <td className="px-5 py-3" colSpan={5}>
                         Closing balance at {formatDate(statement.to)}
                       </td>
-                      <td className="pl-3 pr-5 py-3 text-right tabular-nums">{formatPence(s.closing)}</td>
+                      <td className="pl-3 pr-5 py-3 text-right tabular-nums">{formatMoney(s.closing, s.currency)}</td>
                     </tr>
+                    {s.closingSterling !== null && (
+                      <tr className="font-normal text-muted-foreground">
+                        <td className="px-5 pb-3" colSpan={5}>
+                          {IN_POUNDS}
+                        </td>
+                        <td className="pl-3 pr-5 pb-3 text-right tabular-nums">{formatPence(s.closingSterling)}</td>
+                      </tr>
+                    )}
                   </tfoot>
                 )}
               </table>
@@ -190,8 +199,14 @@ export default async function ConnectedCompanyPage({ params, searchParams }: Pag
           </Card>
         ))}
         <p className="text-xs text-muted-foreground">
-          Send the PDF to the other company and check that its books agree. Amounts are in pounds sterling. Unpaid invoices and
-          bills between the two companies are not included.
+          Send the PDF to the other company and check that its books agree. {amountsNote(statement.sections)} Unpaid invoices
+          and bills between the two companies are not included.
+          {seesJournals && company.loanCurrency !== BASE_CURRENCY && (
+            <>
+              {" "}
+              At a period end, <Link href={`/books/bank/revaluation?date=${statement.to}`} className="text-primary hover:underline">restate foreign balances</Link> to bring the loan to that day&apos;s rate.
+            </>
+          )}
         </p>
 
         <Card>

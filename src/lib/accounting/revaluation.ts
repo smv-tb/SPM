@@ -12,9 +12,13 @@ import type { JournalLineDraft } from "./journal";
  */
 
 export interface ForeignBalance {
+  /** Tells apart balances on one ledger account, such as loans to two companies. */
+  key: string;
   accountId: string;
   code: string;
   name: string;
+  /** Set when it is a loan with a connected company. */
+  connectedCompanyId?: string;
   currency: string;
   /** Integer minor units, a debit balance positive. */
   foreign: number;
@@ -55,6 +59,7 @@ export function revaluationLines(balances: RevaluedBalance[], exchangeAccountId:
           description,
           // No money moved: the foreign balance stays where it is.
           foreign: { currency: b.currency, amount: 0, rate: b.rate },
+          ...(b.connectedCompanyId ? { connectedCompanyId: b.connectedCompanyId } : {}),
         },
         { accountId: exchangeAccountId, debit: gain ? 0 : size, credit: gain ? size : 0, description },
       ];

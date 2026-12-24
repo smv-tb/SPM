@@ -13,6 +13,7 @@ export type JournalProblemCode =
   | "RATE_MISMATCH"
   | "ACCOUNT_CURRENCY"
   | "COMPANY_NEEDED"
+  | "COMPANY_CURRENCY"
   | "UNKNOWN_COMPANY";
 
 /** A broken rule, reported per document line where it belongs to one. */

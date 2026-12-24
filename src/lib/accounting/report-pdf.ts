@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { formatPlain } from "@/lib/currency";
 import { formatPence } from "@/lib/money";
 import { formatInvoiceDate, wrapText } from "./invoice-pdf";
 import type { ReportRow } from "./balance-sheet";
@@ -145,7 +146,9 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
     );
     row.amounts.forEach((amount, i) => {
       if (amount === null) return;
-      text((report.money ?? formatPence)(amount), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
+      // The fonts lack some currency signs, so another currency is only named in its heading.
+      const money = row.currency ? formatPlain : (report.money ?? formatPence);
+      text(money(amount), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
     });
     y -= height;
     if (row.kind === "grandTotal" || row.kind === "sectionTotal") y -= 6;

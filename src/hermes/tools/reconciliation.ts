@@ -164,7 +164,7 @@ export function registerReconciliationTools(
   ));
 
   handlers.set("reconciliation_with_connected_company", defineTool(
-    "Record a statement line as money with a connected company (a subsidiary, a parent, or one with the same owner) and match it: posts a journal that names the company. The kind must come from the person, never from the description: a loan and shares look the same on a statement. Money out is LOAN_GIVEN (they owe it back), LOAN_REPAID_BY_US (what we owe them) or SHARES_BOUGHT; money in is LOAN_RECEIVED, LOAN_REPAID_TO_US or DIVIDEND. Shares and dividends are only for a company we own, and a repayment cannot be more than the books say is owed. Payment of a bill or invoice is not one of these: match it to the bill or invoice. Companies are listed under `connectedCompanies` in reconciliation_view. On an account that is not in GBP, exchangeRate and rateSource are required. Returns { reconciliation, journalEntryId }.",
+    "Record a statement line as money with a connected company (a subsidiary, a parent, or one with the same owner) and match it: posts a journal that names the company. The kind must come from the person, never from the description: a loan and shares look the same on a statement. Money out is LOAN_GIVEN (they owe it back), LOAN_REPAID_BY_US (what we owe them) or SHARES_BOUGHT; money in is LOAN_RECEIVED, LOAN_REPAID_TO_US or DIVIDEND. Shares and dividends are only for a company we own, and a repayment cannot be more than the books say is owed. Payment of a bill or invoice is not one of these: match it to the bill or invoice. Companies are listed under `connectedCompanies` in reconciliation_view, each with the `loanCurrency` its loans are agreed in. When that is not GBP and not the bank account's currency, a loan or repayment also needs loanAmount: ask the person how much of the loan it was, never work it out from a rate. An exchange gain or loss on a repayment is posted by itself. On an account that is not in GBP, exchangeRate and rateSource are required. Returns { reconciliation, journalEntryId }.",
     {
       type: "object",
       properties: {
@@ -173,6 +173,7 @@ export function registerReconciliationTools(
         companyId: { type: "string", description: "The connected company" },
         kind: { type: "string", enum: [...MONEY_KINDS] },
         memo: { type: "string" },
+        loanAmount: { type: "string", description: "How much of the loan this was, in the company's loanCurrency, e.g. \"1000000.00\". Only for a loan or repayment in a currency the bank account is not in" },
         exchangeRate: { type: "string", description: "Foreign units per £1. Required on a foreign account, refused on a sterling one" },
         rateSource: { type: "string", description: "Where the rate came from. Required with exchangeRate" },
       },
@@ -182,11 +183,12 @@ export function registerReconciliationTools(
       return tryCatchTool(async () => {
         const validation = reconcileConnectedSchema.safeParse(args);
         if (!validation.success) return createToolResponse({ error: "Invalid request data", details: validation.error.flatten() });
-        const { exchangeRate, ...data } = validation.data;
+        const { exchangeRate, loanAmount, ...data } = validation.data;
         const input = {
           bankAccountId: String(args.bankAccountId),
           ...data,
           exchangeRate: exchangeRate ? parseRate(exchangeRate) : null,
+          loanAmount: loanAmount ? parseAmount(loanAmount, "Loan amount") : null,
         };
         const { reconciliation, journalEntryId } = await prisma.$transaction((tx) =>
           reconcileWithConnectedCompany(tx, input, hermesActor())

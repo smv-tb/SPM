@@ -1,3 +1,5 @@
+import type { Pence } from "@/lib/money";
+
 /**
  * Money with a company connected to this one, as pure rules: what it can be,
  * which way each kind moves, and spotting such a company's name on a bank
@@ -74,6 +76,20 @@ export const KIND_RULES: Record<MoneyKind, KindRule> = {
     ownedOnly: true,
   },
 };
+
+/** Whether a kind changes a loan, and so is in the currency loans with the company are agreed in. */
+export const isLoanKind = (kind: MoneyKind): boolean => KIND_RULES[kind].role === "OWED_BY" || KIND_RULES[kind].role === "OWED_TO";
+
+/**
+ * The pounds a repayment takes off a loan held in another currency: its share
+ * of what the books hold the loan at, whatever it is worth today. The last one
+ * takes what is left, so a loan repaid in full leaves nothing behind.
+ */
+export function releasedSterling(owed: { foreign: number; sterling: Pence }, repaid: number): Pence {
+  if (repaid === owed.foreign) return owed.sterling;
+  const whole = BigInt(owed.foreign);
+  return Number((BigInt(owed.sterling) * BigInt(repaid) * BigInt(2) + whole) / (whole * BigInt(2)));
+}
 
 export const DOCUMENT_KINDS = ["LOAN_AGREEMENT", "OTHER"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];

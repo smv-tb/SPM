@@ -396,6 +396,8 @@ model ConnectedCompany {
   connectedTo        DateTime?             @db.Date
   /// Set when it is also a customer or supplier.
   contactId          String?               @unique
+  /// What loans with it are agreed in, either way. Then every loan entry says how much of it (trigger).
+  loanCurrency       String                @default("GBP")
   /// Interest and when a loan is to be repaid, as agreed; printed on its statement.
   loanTerms          String?
   notes              String?

@@ -74,6 +74,28 @@ describe("balanceSection", () => {
   });
 });
 
+describe("a loan in another currency", () => {
+  const abroad = balanceSection("OWED_TO", sectionTitle("OWED_TO", "Example Ltd", "Acme Overseas", "NGN"), ledger(-1_000_00, []), {
+    currency: "NGN",
+    closingSterling: -50,
+  })!;
+
+  it("is in that currency, and the heading says so", () => {
+    expect(abroad).toMatchObject({ title: "Owed by Example Ltd to Acme Overseas, in NGN", closing: 1_000_00, closingSterling: 50 });
+    expect(statementNote(statement({ sections: [abroad] }))).toMatch(/^Amounts are in pounds sterling unless a heading names another currency\./);
+    expect(statementNote(statement())).toMatch(/^Amounts are in pounds sterling\. /);
+  });
+
+  it("does not tell the other company what our books hold it at", () => {
+    expect(connectedStatementRows(statement({ sections: [abroad] })).map((r) => r.label).join()).not.toContain("in pounds");
+  });
+
+  it("still shows when only pounds are left on it", () => {
+    expect(balanceSection("OWED_TO", "", ledger(0, []), { currency: "NGN", closingSterling: -3 })?.closingSterling).toBe(3);
+    expect(balanceSection("OWED_TO", "", ledger(0, []), { currency: "NGN", closingSterling: 0 })).toBeNull();
+  });
+});
+
 it("names both companies in each heading, so either can read it", () => {
   expect(title("OWED_BY")).toBe("Owed by Acme Overseas to Example Ltd");
   expect(title("OWED_TO")).toBe("Owed by Example Ltd to Acme Overseas");

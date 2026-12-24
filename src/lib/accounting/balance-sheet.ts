@@ -183,6 +183,8 @@ export interface ReportRow {
   code: string | null;
   /** One per column; null on headings. */
   amounts: (Pence | null)[];
+  /** Set when the amounts are not pounds; a heading above names the currency. */
+  currency?: string;
 }
 
 /**

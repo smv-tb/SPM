@@ -1,9 +1,9 @@
 import { escapeCsvCell } from "@/lib/export-csv";
 import { fromPence, sumPence, type Pence } from "@/lib/money";
 import type { ReportRow } from "./balance-sheet";
-import type { CompanyBalances } from "./connected-companies";
+import type { CompanyBalances, SterlingBalance } from "./connected-companies";
 import { describeConnection, type Relationship } from "./connected-company";
-import { STATEMENT_COLUMNS, sectionRows, type ConnectedStatement } from "./connected-statement";
+import { IN_POUNDS, STATEMENT_COLUMNS, sectionRows, type ConnectedStatement } from "./connected-statement";
 import { formatInvoiceDate } from "./invoice-pdf";
 
 /**
@@ -46,7 +46,7 @@ export interface ConnectedSchedule {
 }
 
 /** Adds up the companies for one of the accounts kept company by company. */
-export const totalOf = (balances: readonly CompanyBalances[], key: keyof CompanyBalances): Pence =>
+export const totalOf = (balances: readonly CompanyBalances[], key: SterlingBalance): Pence =>
   sumPence(balances.map((b) => b[key]));
 
 const hasLoan = (c: ScheduleCompany) => c.statement.sections.some((s) => s.key === "OWED_BY" || s.key === "OWED_TO");
@@ -125,6 +125,7 @@ export function connectedScheduleCsv(schedule: ConnectedSchedule): string {
       if (s.opening !== null) add(s.title, start, null, "Opening balance", [null, null, s.opening]);
       for (const m of s.movements) add(s.title, m.date, m.number, m.description, [m.added || null, m.takenOff || null, m.balance]);
       if (s.closing !== null) add(s.title, end, null, "Closing balance", [null, null, s.closing]);
+      if (s.closingSterling !== null) add(IN_POUNDS, end, null, s.title, [null, null, s.closingSterling]);
     }
     for (const t of tradeLines(c.trade)) add("Invoices and bills", end, null, t.label, [t.added, t.takenOff, t.balance]);
   }
@@ -135,4 +136,4 @@ export function connectedScheduleCsv(schedule: ConnectedSchedule): string {
 }
 
 export const SCHEDULE_NOTE =
-  "Amounts are in pounds sterling, from the posted ledger. Whether any of this has to be disclosed, and whether each investment and loan is still worth its figure here, is for the accountant.";
+  "Amounts are from the posted ledger, in pounds sterling unless a heading names another currency. Whether any of this has to be disclosed, and whether each investment and loan is still worth its figure here, is for the accountant.";

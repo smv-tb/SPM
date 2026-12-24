@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select-native";
 import { Textarea } from "@/components/ui/textarea";
 import { clientFetch } from "@/lib/client-fetch";
+import { BASE_CURRENCY, CURRENCY_LABEL, FOREIGN_CURRENCIES } from "@/lib/currency";
 import { MAX_LOAN_TERMS, RELATIONSHIPS, RELATIONSHIP_LABEL, type Relationship } from "@/lib/accounting/connected-company";
 import type { SerializedConnectedCompany } from "@/lib/accounting/connected-companies";
 
@@ -24,6 +25,7 @@ interface Editing {
   connectedFrom: string;
   connectedTo: string;
   contactId: string;
+  loanCurrency: string;
   loanTerms: string;
   notes: string;
 }
@@ -39,6 +41,7 @@ const BLANK: Editing = {
   connectedFrom: "",
   connectedTo: "",
   contactId: "",
+  loanCurrency: BASE_CURRENCY,
   loanTerms: "",
   notes: "",
 };
@@ -54,6 +57,7 @@ const editable = (company: SerializedConnectedCompany): Editing => ({
   connectedFrom: company.connectedFrom ?? "",
   connectedTo: company.connectedTo ?? "",
   contactId: company.contactId ?? "",
+  loanCurrency: company.loanCurrency,
   loanTerms: company.loanTerms ?? "",
   notes: company.notes ?? "",
 });
@@ -101,6 +105,7 @@ export function ConnectedCompanyDialog({ company, contacts, onClose, onDeleted }
       connectedFrom: e.connectedFrom || null,
       connectedTo: e.connectedTo || null,
       contactId: e.contactId || null,
+      loanCurrency: e.loanCurrency,
       loanTerms: e.loanTerms || null,
       notes: e.notes || null,
     };
@@ -218,6 +223,26 @@ export function ConnectedCompanyDialog({ company, contacts, onClose, onDeleted }
               </div>
             </div>
             <div>
+              <FormLabel htmlFor="connected-loan-currency">Loans are agreed in</FormLabel>
+              <Select
+                id="connected-loan-currency"
+                className="sm:w-1/2"
+                value={editing.loanCurrency}
+                onChange={(e) => setEditing({ ...editing, loanCurrency: e.target.value })}
+              >
+                <option value={BASE_CURRENCY}>GBP — Pound sterling</option>
+                {FOREIGN_CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c} — {CURRENCY_LABEL[c]}
+                  </option>
+                ))}
+              </Select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                The currency the agreement says is owed back, whichever account pays it. Choose another currency only if the
+                agreement does: the loan is then restated at each year-end rate. It is fixed once a loan is recorded.
+              </p>
+            </div>
+            <div>
               <FormLabel htmlFor="connected-terms">Loan terms (optional)</FormLabel>
               <Textarea
                 id="connected-terms"
@@ -247,7 +272,7 @@ export function ConnectedCompanyDialog({ company, contacts, onClose, onDeleted }
               {error}
             </p>
           )}
-          <DialogFooter className="justify-between mt-4">
+          <DialogFooter className="flex-wrap justify-between gap-2 mt-4">
             <div className="flex gap-2">
               {editing.id && (
                 <>

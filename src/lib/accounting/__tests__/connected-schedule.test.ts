@@ -31,6 +31,8 @@ const company = (over: Partial<ScheduleCompany> = {}): ScheduleCompany => ({
       {
         key: "OWED_BY",
         title: "Owed by Acme Overseas to Example Ltd",
+        currency: "GBP",
+        closingSterling: null,
         opening: 0,
         closing: 50_00,
         movements: [{ entryId: "e1", date: "2026-02-03", number: 7, description: "Loan", added: 50_00, takenOff: 0, balance: 50_00 }],
@@ -69,6 +71,17 @@ it("puts the company on every CSV row, with exact decimals", () => {
   expect(rows).toContain('Acme Overseas,Invoices and bills,2026-10-31,,"Invoiced to them, less credit notes, including VAT",120.00,20.00,');
   expect(rows).toContain("Acme Overseas,Invoices and bills,2026-10-31,,Unpaid by them at the year end,,,100.00");
   expect(rows.at(-1)).toBe("All companies,1310 Owed by connected companies,2026-10-31,,Closing balance,,,50.00");
+});
+
+it("ties a loan in another currency to the ledger's pounds", () => {
+  const base = company();
+  const abroad = company({ statement: { ...base.statement, sections: base.statement.sections.map((s) => ({ ...s, currency: "NGN", closingSterling: 2_50 })) } });
+  const rows = connectedScheduleRows(schedule([abroad]));
+  expect(rows.find((r) => r.label.startsWith("Closing"))).toMatchObject({ currency: "NGN", amounts: [null, null, 50_00] });
+  const pounds = rows.find((r) => r.label === "In the books, in pounds");
+  expect(pounds).toMatchObject({ amounts: [null, null, 2_50] });
+  expect(pounds).not.toHaveProperty("currency");
+  expect(connectedScheduleCsv(schedule([abroad]))).toContain('Acme Overseas,"In the books, in pounds",2026-10-31,,Owed by Acme Overseas to Example Ltd,,,2.50');
 });
 
 it("says so when a company had nothing in the year", () => {

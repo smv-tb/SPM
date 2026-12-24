@@ -479,6 +479,8 @@ export const reconcileConnectedSchema = z.object({
   statementLineId: z.string().uuid("Invalid statement line"),
   companyId: z.string().uuid("Choose the company"),
   kind: z.enum(MONEY_KINDS),
+  /** How much of the loan it is, when that is in another currency than the bank account. */
+  loanAmount: amount.nullable().optional(),
   memo: z.string().max(300).nullable().optional(),
   exchangeRate: amount.nullable().optional(),
   rateSource: z.string().trim().max(100).nullable().optional(),
@@ -489,6 +491,8 @@ export const connectedCompanySchema = z.object({
   country: z.string().trim().min(1, "Give the country it is registered in").max(100),
   registrationNumber: z.string().trim().max(50).nullable().optional(),
   relationship: z.enum(RELATIONSHIPS),
+  /** What loans with it are agreed in; sterling when left out. */
+  loanCurrency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).optional(),
   /** Up to two decimal places. */
   percentHeld: amount.nullable().optional(),
   connectedFrom: dateOnly.nullable().optional(),

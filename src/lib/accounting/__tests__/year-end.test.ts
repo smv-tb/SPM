@@ -174,6 +174,12 @@ describe("yearEndChecks", () => {
       return (key: CheckKey) => checks.find((c) => c.key === key)!;
     };
 
+    it("gives a loan in another currency in both", () => {
+      const at = run(company({ owedToUs: 500_00, foreign: { currency: "NGN", owedToUs: 1_000_000_00, owedByUs: 0 } }));
+      expect(at("connected_balances_agreed").detail).toContain("Acme owes us £500.00 (₦1,000,000.00)");
+      expect(at("connected_values_reviewed").detail).toContain("loan £500.00 (₦1,000,000.00)");
+    });
+
     it("asks for balances, agreements and values wherever money is outstanding", () => {
       const at = run(company({ owedToUs: 1_100_00, invested: 250_00, entries: 3 }), company({ id: "c2", name: "Bolt", owedByUs: 200_00, agreementOnFile: true }));
       expect(at("connected_balances_agreed")).toMatchObject({ status: "WARN", detail: expect.stringContaining("Acme owes us £1,100.00; we owe Bolt £200.00") });

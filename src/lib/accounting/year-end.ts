@@ -60,6 +60,8 @@ export interface ConnectedFact {
   invested: Pence;
   owedToUs: Pence;
   owedByUs: Pence;
+  /** The same two in the loan's own currency; null when that is sterling. */
+  foreign?: { currency: string; owedToUs: number; owedByUs: number } | null;
   agreementOnFile: boolean;
   /** Posted journals naming it, and invoices, credit notes and bills with its contact. */
   entries: number;
@@ -344,18 +346,22 @@ function connectedChecks({ connected, year }: YearEndFacts): YearEndCheck[] {
   const page = "/company/connected";
   const statement = (c: ConnectedFact) => `${page}/${c.id}?from=${year.start}&to=${year.end}`;
 
+  // In both currencies: the other company's books are in the one the loan was agreed in.
+  const money = (c: ConnectedFact, key: "owedToUs" | "owedByUs") =>
+    formatPence(c[key]) + (c.foreign ? ` (${formatMoney(c.foreign[key], c.foreign.currency)})` : "");
+
   const owing = connected.filter((c) => c.owedToUs !== 0 || c.owedByUs !== 0);
   const owed = (c: ConnectedFact) =>
     [
-      c.owedToUs !== 0 && `${c.name} owes us ${formatPence(c.owedToUs)}`,
-      c.owedByUs !== 0 && `we owe ${c.name} ${formatPence(c.owedByUs)}`,
+      c.owedToUs !== 0 && `${c.name} owes us ${money(c, "owedToUs")}`,
+      c.owedByUs !== 0 && `we owe ${c.name} ${money(c, "owedByUs")}`,
     ].filter(Boolean);
   const unsigned = owing.filter((c) => !c.agreementOnFile);
   const held = connected.filter((c) => c.invested !== 0 || c.owedToUs !== 0);
   const worth = (c: ConnectedFact) =>
     `${c.name} (${[
       c.invested !== 0 && `shares ${formatPence(c.invested)}`,
-      c.owedToUs !== 0 && `loan ${formatPence(c.owedToUs)}`,
+      c.owedToUs !== 0 && `loan ${money(c, "owedToUs")}`,
     ]
       .filter(Boolean)
       .join(", ")})`;

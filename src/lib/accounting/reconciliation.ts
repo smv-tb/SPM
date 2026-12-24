@@ -3,7 +3,7 @@ import { MoneyError, formatPence, fromPence, sumPence, toPence, type Pence } fro
 import { BASE_CURRENCY, formatMoney, rateBetween, toSterling, type RateMicros } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
-import { KIND_RULES, companyNamedIn, type MoneyKind, type Relationship } from "./connected-company";
+import { KIND_RULES, companyNamedIn, isLoanKind, releasedSterling, type MoneyKind, type Relationship } from "./connected-company";
 import { companiesByName, companyBalances, lockConnectedCompany } from "./connected-companies";
 import { isOnOrBeforeLockDate, ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
@@ -11,7 +11,7 @@ import { offeredRates, rememberRate, type RateOffer } from "./exchange-rates";
 import { amountIn } from "./foreign";
 import { userId } from "./invoices";
 import { recordReceipt } from "./payments";
-import type { ForeignAmount } from "./journal";
+import type { ForeignAmount, JournalLineDraft } from "./journal";
 import { COMPANY_SETTINGS_ID, postNewJournal } from "./posting";
 import {
   suggestMatches,
@@ -24,6 +24,7 @@ import {
   type StatementLineIn,
   type Suggestion,
 } from "./reconcile-match";
+import { exchangeAccount } from "./revaluations";
 import { settledByInvoice } from "./settlement";
 import { recordSupplierPayment, settledByBill } from "./supplier-payments";
 
@@ -203,7 +204,7 @@ export interface ReconcileView {
   rates: RateOffer[];
   transferAccounts: TransferAccount[];
   /** Companies connected to ours, for a line that is money with one of them. */
-  connectedCompanies: { id: string; name: string; relationship: Relationship }[];
+  connectedCompanies: { id: string; name: string; relationship: Relationship; loanCurrency: string }[];
   lines: (StatementLineIn & {
     type: string | null;
     balance: Pence | null;
@@ -312,7 +313,7 @@ export async function reconcileView(db: Reader, bankAccountId: string): Promise<
   return {
     currency,
     rates,
-    connectedCompanies: companies.map(({ id, name, relationship }) => ({ id, name, relationship })),
+    connectedCompanies: companies.map(({ id, name, relationship, loanCurrency }) => ({ id, name, relationship, loanCurrency })),
     transferAccounts: transferAccounts.map((a) => ({
       bankAccountId: a.id,
       name: a.name,
@@ -742,6 +743,11 @@ export async function createAndReconcile(
  * a loan either way, one being repaid, shares, or a dividend. The other side
  * goes to that company on the account the kind belongs to, so its balance is
  * right the moment this is posted. A repayment cannot be more than is owed.
+ *
+ * A loan agreed in another currency is recorded in it: the line's own amount
+ * when the bank account is in that currency too, or `loanAmount` when it is
+ * not. A repayment takes the loan down by the pounds it is held at, and what
+ * the money is worth beyond or short of that is an exchange gain or loss.
  */
 export async function reconcileWithConnectedCompany(
   tx: Tx,
@@ -751,6 +757,8 @@ export async function reconcileWithConnectedCompany(
     companyId: string;
     kind: MoneyKind;
     memo?: string | null;
+    /** How much of the loan this is, in its own currency. Only when the bank account is in a different one. */
+    loanAmount?: number | null;
     exchangeRate?: RateMicros | null;
     rateSource?: string | null;
   },
@@ -788,23 +796,56 @@ export async function reconcileWithConnectedCompany(
     );
   }
 
+  const currency = isLoanKind(input.kind) ? company.loanCurrency : BASE_CURRENCY;
+  const asked = currency !== BASE_CURRENCY && currency !== account.currency;
+  if (!asked && input.loanAmount != null) {
+    throw new AccountingError("LOAN_AMOUNT_NOT_NEEDED", "The amount is the statement line's own: leave the loan amount out", 422);
+  }
+  if (asked && !(input.loanAmount && input.loanAmount > 0)) {
+    throw new AccountingError(
+      "LOAN_AMOUNT_NEEDED",
+      `Loans with ${company.name} are in ${currency}: say how much this was in ${currency}`,
+      422
+    );
+  }
+
   const owed = rule.repays ? await companyBalances(tx, company.id) : null;
+  if (currency !== BASE_CURRENCY) {
+    const units = asked ? input.loanAmount! : Math.abs(toPence(line.amount));
+    let released: Pence | null = null;
+    if (owed) {
+      const key = rule.role === "OWED_BY" ? "owedToUs" : "owedByUs";
+      const before = { foreign: owed.foreign![key], sterling: owed[key] };
+      if (units > before.foreign) {
+        throw moreThanOwed(rule.role, company.name, formatMoney(Math.max(before.foreign, 0), currency), formatMoney(units, currency));
+      }
+      released = releasedSterling(before, units);
+      if (released <= 0) {
+        throw new AccountingError("INVALID_AMOUNT", "The books hold that much of the loan at less than a penny: post this as a journal instead", 422);
+      }
+    }
+    return postLine(tx, account, line, target.id, company.id, input, actor, { currency, units, released });
+  }
+
   const result = await postLine(tx, account, line, target.id, company.id, input, actor);
   if (owed) {
     const before = rule.role === "OWED_BY" ? owed.owedToUs : owed.owedByUs;
     if (result.sterling > before) {
-      throw new AccountingError(
-        "MORE_THAN_OWED",
-        `The books say ${rule.role === "OWED_BY" ? `${company.name} owes us` : `we owe ${company.name}`} ${formatPence(Math.max(before, 0))}, less than this ${formatPence(result.sterling)}. ` +
-          "If some of it is interest or something else, post it as a journal and match that",
-        422
-      );
+      throw moreThanOwed(rule.role, company.name, formatPence(Math.max(before, 0)), formatPence(result.sterling));
     }
   }
   return result;
 }
 
 const DIVIDEND_ACCOUNT = "4100";
+
+const moreThanOwed = (role: string | null, name: string, owed: string, paid: string) =>
+  new AccountingError(
+    "MORE_THAN_OWED",
+    `The books say ${role === "OWED_BY" ? `${name} owes us` : `we owe ${name}`} ${owed}, less than this ${paid}. ` +
+      "If some of it is interest or something else, post it as a journal and match that",
+    422
+  );
 
 /** Posts a statement line against one account, on the statement date and at a rate if foreign, and matches it. */
 async function postLine(
@@ -814,7 +855,9 @@ async function postLine(
   targetId: string,
   connectedCompanyId: string | null,
   input: { memo?: string | null; exchangeRate?: RateMicros | null; rateSource?: string | null; method?: "MANUAL" | "AUTO" },
-  actor: AuditActor
+  actor: AuditActor,
+  /** The other side is a loan in this currency; `released` is the pounds a repayment takes off it. */
+  loan: { currency: string; units: number; released: Pence | null } | null = null
 ) {
   const amount = toPence(line.amount);
   const size = Math.abs(amount);
@@ -836,10 +879,35 @@ async function postLine(
     throw new AccountingError("NOT_FOREIGN", `${account.name} is in sterling, so there is no exchange rate to give`, 422);
   }
 
-  const debited = amount < 0 ? targetId : account.ledgerAccountId;
-  const credited = amount < 0 ? account.ledgerAccountId : targetId;
-  // On the line that is with the company, not the one that is our bank.
-  const withCompany = (accountId: string) => (accountId === targetId ? { connectedCompanyId } : {});
+  const out = amount < 0;
+  const bankSide = {
+    accountId: account.ledgerAccountId,
+    debit: out ? 0 : sterling,
+    credit: out ? sterling : 0,
+    description: line.description,
+    foreign: foreign && { ...foreign, amount: out ? -size : size },
+  };
+  const held = loan?.released ?? sterling;
+  const otherSide = {
+    accountId: targetId,
+    debit: out ? held : 0,
+    credit: out ? 0 : held,
+    description: line.description,
+    foreign: loan ? loanSide(loan, held, out) : foreign && { ...foreign, amount: out ? size : -size },
+    // On the line that is with the company, not the one that is our bank.
+    connectedCompanyId,
+  };
+  const lines: JournalLineDraft[] = out ? [otherSide, bankSide] : [bankSide, otherSide];
+  if (held !== sterling) {
+    // Paying off more pounds of debt than it cost, or getting back more than was held, is a gain.
+    const gain = out ? held - sterling : sterling - held;
+    lines.push({
+      accountId: (await exchangeAccount(tx)).id,
+      debit: Math.max(-gain, 0),
+      credit: Math.max(gain, 0),
+      description: `Exchange difference on a loan in ${loan!.currency}`,
+    });
+  }
   const journal = await postFromStatement(
     tx,
     {
@@ -848,17 +916,7 @@ async function postLine(
       reference: line.type,
       sourceType: "SYSTEM",
       sourceId: await statementSourceId(tx, [line.id]),
-      lines: [
-        { accountId: debited, debit: sterling, credit: 0, description: line.description, foreign, ...withCompany(debited) },
-        {
-          accountId: credited,
-          debit: 0,
-          credit: sterling,
-          description: line.description,
-          foreign: foreign && { ...foreign, amount: -foreign.amount },
-          ...withCompany(credited),
-        },
-      ],
+      lines,
     },
     actor
   );
@@ -879,6 +937,16 @@ async function postLine(
     actor
   );
   return { reconciliation, journalEntryId: journal.id, sterling };
+}
+
+/** A loan's own amount, at the rate that makes the pounds it is recorded at. */
+function loanSide(loan: { currency: string; units: number }, held: Pence, out: boolean): ForeignAmount {
+  try {
+    return { currency: loan.currency, amount: out ? loan.units : -loan.units, rate: rateBetween(loan.units, held) };
+  } catch (error) {
+    if (error instanceof MoneyError) throw new AccountingError("INVALID_RATE", error.message, 422);
+    throw error;
+  }
 }
 
 async function openLine(tx: Tx, bankAccountId: string, id: string) {
