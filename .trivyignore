@@ -1,0 +1,3 @@
+# Vulnerabilities the CI image scan (.github/workflows/ci.yml, job `image`) may
+# accept. One ID per line, each with a comment saying why it can't be reached
+# and when to look again.

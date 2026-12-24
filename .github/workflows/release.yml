@@ -1,0 +1,47 @@
+name: Release
+
+# Pushing a vX.Y.Z tag (made by `yarn release x.y.z` on main) publishes its
+# GitHub Release, with the notes from src/lib/releases.ts and the migrations
+# added since the previous tag. Nothing is deployed from here: ./deploy.sh
+# builds on the server.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The tag must be on main, so a stray tag on a feature branch publishes nothing.
+      - name: Check the tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm i -g corepack@0.36.0 && corepack enable
+      - run: yarn install --immutable
+      - name: Write the release notes
+        run: yarn tsx scripts/release-notes.ts "${GITHUB_REF_NAME#v}" > release-notes.md
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; leaving it as it is."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "Smartvie PM ${GITHUB_REF_NAME#v}" --notes-file release-notes.md

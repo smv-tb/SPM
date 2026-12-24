@@ -13,7 +13,7 @@ yarn verify      # tsc, lint, unit tests
 yarn test:db     # database rules and ledger services on a throwaway PostgreSQL (needs initdb/psql on PATH)
 ```
 
-CI runs on pull requests only (`.github/workflows/ci.yml`): `check` (tsc, lint, unit tests, dependency audit) and `secrets` (gitleaks). Draft pull requests are skipped. CI does not run `test:db` or the browser tests, so run those yourself before merging. `yarn hooks:install` makes `git push` run `yarn verify` first (skip once with `--no-verify`). Run `yarn test:db` whenever you touch a migration or anything under `src/lib/accounting/`. `yarn test:coverage` reports coverage for `src/lib` and `src/hermes`, and fails below the floor in `vitest.config.ts`; raise the floor as it improves.
+CI runs on pull requests only (`.github/workflows/ci.yml`): `check` (tsc, lint, unit tests, dependency audit), `db` (`yarn test:db`), `image` (builds the production image and scans it with Trivy; accept a finding only in `.trivyignore`, with a reason) and `secrets` (gitleaks). Draft pull requests are skipped. CI does not run the browser tests, so run those yourself before merging. `yarn hooks:install` makes `git push` run `yarn verify` first (skip once with `--no-verify`). Run `yarn test:db` whenever you touch a migration or anything under `src/lib/accounting/`. `yarn test:coverage` reports coverage for `src/lib` and `src/hermes`, and fails below the floor in `vitest.config.ts`; raise the floor as it improves.
 
 Set `E2E_STRICT=1` when running `yarn test:e2e` to make missing credentials fail instead of skipping.
 
@@ -32,9 +32,9 @@ Bugs: open an issue with steps to reproduce. Security problems: follow [`SECURIT
 
 ## Releasing
 
-1. Add an entry at the top of `RELEASES` in `src/lib/releases.ts` (plain-language highlights) and commit it to `main`.
-2. `yarn release x.y.z` bumps `package.json`, commits and tags `vx.y.z`.
-3. `git push && git push --tags`. Nothing is published automatically; optionally create a GitHub release from the tag with `gh release create vx.y.z --generate-notes`.
-4. Deploy with `./deploy.sh`, which builds the image from source on the server.
+1. On the release branch, add an entry at the top of `RELEASES` in `src/lib/releases.ts` (plain-language highlights) and set the same version in `package.json` (a unit test requires the two to agree). Preview the GitHub notes with `yarn tsx scripts/release-notes.ts x.y.z`.
+2. Once the pull request is merged, `yarn release x.y.z` on an up-to-date `main` tags `vx.y.z` (it bumps `package.json` and commits first if the branch didn't).
+3. `git push origin main vx.y.z`. The tag runs `.github/workflows/release.yml`, which publishes the GitHub Release with those notes and the migrations added since the previous tag.
+4. Take a backup, then deploy with `./deploy.sh`, which builds the image from source on the server.
 
 Signed-in users see a "What's new" notice once after the upgrade, and a "Refresh to update" prompt on pages left open across it.
