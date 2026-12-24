@@ -112,7 +112,10 @@ export function ReconcileClient({ account, view, accounts, recent, canReconcile 
     setBusy(false);
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setMessage({ tone: "error", text: payload.error ?? `Request failed (${res.status})` });
+      // A refused journal says why line by line; without the reasons the message is only "Journal cannot be posted".
+      const problems = (Array.isArray(payload.problems) ? payload.problems : []) as { message: string; line?: number }[];
+      const reasons = problems.map((p) => (p.line ? `line ${p.line}: ${p.message}` : p.message));
+      setMessage({ tone: "error", text: [payload.error ?? `Request failed (${res.status})`, ...reasons].join(" — ") });
       return null;
     }
     if (success) setMessage({ tone: "ok", text: success });

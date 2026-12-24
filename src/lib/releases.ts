@@ -14,6 +14,13 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.4.1",
+    date: "2026-12-24",
+    highlights: [
+      "Bank reconciliation: when a bank line cannot be recorded, such as a loan to a connected company dated before the books' lock date, the message now says why instead of only \"Journal cannot be posted\".",
+    ],
+  },
+  {
     version: "0.4.0",
     date: "2026-12-24",
     highlights: [
