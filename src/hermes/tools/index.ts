@@ -18,6 +18,7 @@ import { registerBooksReportTools } from "./books-reports";
 import { registerBooksDocumentTools } from "./books-documents";
 import { registerFundingAnalyticsTools } from "./funding-analytics";
 import { registerAuditTools } from "./audit";
+import { registerShareRegisterTools } from "./share-register";
 
 export function registerAllTools(
   handlers: Map<string, (args: Record<string, unknown>) => Promise<unknown>>
@@ -42,4 +43,5 @@ export function registerAllTools(
   registerBooksDocumentTools(handlers);
   registerFundingAnalyticsTools(handlers);
   registerAuditTools(handlers);
+  registerShareRegisterTools(handlers);
 }

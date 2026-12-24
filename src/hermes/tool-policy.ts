@@ -131,6 +131,11 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   dashboard_summary: "read",
 
   audit_list: "read",
+
+  share_register_view: "read",
+  share_class_list: "read",
+  share_member_list: "read",
+  share_event_list: "read",
 };
 
 /**
