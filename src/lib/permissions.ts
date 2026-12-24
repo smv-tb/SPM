@@ -52,9 +52,9 @@ export const PERMISSIONS = {
   "books:privacy": "ADMIN",
   /** Company details, financial year and chart-of-accounts structure. */
   "books:settings": "ADMIN",
-  /** See the share register: members' names and service addresses, holdings, the statement of capital. */
+  /** See the share register (members' names and service addresses, holdings, the statement of capital) and connected companies. */
   "company:view": "PM",
-  /** Record classes, members, allotments, transfers and cancellations in the share register. */
+  /** Record classes, members, allotments, transfers and cancellations in the share register; keep the list of connected companies. */
   "company:register": "PM",
   /** Start a project. */
   "project:create": "PM",

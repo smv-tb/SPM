@@ -19,7 +19,8 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
   // Renaming an account is routine; changing where the money goes is not.
-  if (validation.data.sortCode !== undefined || validation.data.accountNumber !== undefined) {
+  const { sortCode, bankName, accountNumber } = validation.data;
+  if (sortCode !== undefined || bankName !== undefined || accountNumber !== undefined) {
     const refusal = await stepUpGuard(guard.ctx.session);
     if (refusal) return refusal;
   }
@@ -28,7 +29,7 @@ export const PATCH = withErrorHandler(async (req: NextRequest, { params }: Route
   if (account.detailsChanged) {
     alertInBackground({
       event: "bank.details_changed",
-      summary: `The sort code or account number of bank account "${account.name}" was changed`,
+      summary: `The details of bank account "${account.name}" was changed`,
       actor: actorLabel(guard.ctx.actor),
       ipAddress: guard.ctx.ipAddress,
     });

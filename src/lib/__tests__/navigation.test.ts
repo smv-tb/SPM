@@ -74,6 +74,7 @@ describe("navigation", () => {
     expect(areaForPath(groups, "/books")).toBe("accounting");
     expect(areaForPath(groups, "/books/settings")).toBe("accounting");
     expect(areaForPath(groups, "/company/shares")).toBe("company");
+    expect(areaForPath(groups, "/company/connected")).toBe("company");
     expect(areaForPath(groups, "/settings/profile")).toBeNull();
     // Nobody is left in an area they cannot open.
     expect(areaForPath(navForRole("CONTRIBUTOR"), "/books")).toBe("project");

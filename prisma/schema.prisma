@@ -230,17 +230,19 @@ enum LedgerAccountType {
 }
 
 model LedgerAccount {
-  id          String            @id @default(uuid())
-  code        String            @unique
-  name        String
-  type        LedgerAccountType
-  description String?
+  id            String                @id @default(uuid())
+  code          String                @unique
+  name          String
+  type          LedgerAccountType
+  description   String?
   /// Referenced by code from automated postings: cannot be archived, retyped or recoded.
-  isSystem    Boolean           @default(false)
+  isSystem      Boolean               @default(false)
   /// Accounts with postings are archived, never deleted.
-  isArchived  Boolean           @default(false)
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  isArchived    Boolean               @default(false)
+  /// One of the accounts for connected companies: every line on it names one. Fixed (trigger).
+  connectedRole ConnectedAccountRole? @unique
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
 
   lines             JournalLine[]
   products          ProductService[]  @relation("ProductIncomeAccount")
@@ -275,6 +277,8 @@ enum JournalSourceType {
   DEPRECIATION
   /// Deferred grant income released to the P&L (9.2).
   GRANT_RELEASE
+  /// Foreign balances restated at a closing rate, reversed the next day.
+  REVALUATION
 }
 
 model JournalEntry {
@@ -296,10 +300,10 @@ model JournalEntry {
   updatedAt   DateTime          @updatedAt
 
   lines           JournalLine[]
-  reverses        JournalEntry?       @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
-  reversedBy      JournalEntry?       @relation("JournalReversal")
-  createdBy       User?               @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  postedBy        User?               @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
+  reverses        JournalEntry?         @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy      JournalEntry?         @relation("JournalReversal")
+  createdBy       User?                 @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  postedBy        User?                 @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
   invoice         Invoice?
   creditNote      CreditNote?
   customerPayment CustomerPayment?
@@ -308,8 +312,9 @@ model JournalEntry {
   attachments     JournalAttachment[]
   receiptWaiver   ReceiptWaiver?
   shareEvent      ShareEvent?
-  closesYear      FinancialYear?      @relation("YearClosingJournal")
-  disposesAsset   FixedAsset?         @relation("FixedAssetDisposal")
+  closesYear      FinancialYear?        @relation("YearClosingJournal")
+  disposesAsset   FixedAsset?           @relation("FixedAssetDisposal")
+  revaluations    CurrencyRevaluation[]
 
   @@unique([sourceType, sourceId])
   @@index([date])
@@ -318,35 +323,163 @@ model JournalEntry {
 }
 
 model JournalLine {
-  id          String  @id @default(uuid())
-  entryId     String
-  lineNumber  Int
-  accountId   String
-  description String?
+  id                 String   @id @default(uuid())
+  entryId            String
+  lineNumber         Int
+  accountId          String
+  description        String?
   /// Exactly one of debit/credit is non-zero (CHECK constraint).
-  debit       Decimal @default(0) @db.Decimal(14, 2)
-  credit      Decimal @default(0) @db.Decimal(14, 2)
+  debit              Decimal  @default(0) @db.Decimal(14, 2)
+  credit             Decimal  @default(0) @db.Decimal(14, 2)
   /// The VAT treatment, set by document postings (and free on manual journals); read by the VAT return.
-  vatCode     String?
+  vatCode            String?
+  /// The currency the money moved in, when not sterling; null means sterling.
+  /// Debit and credit are always sterling, whatever this says. Set together
+  /// with the two below, or not at all (CHECK).
+  currency           String?
+  /// The amount in that currency, signed like debit − credit.
+  currencyAmount     Decimal? @db.Decimal(14, 2)
+  /// Foreign units per £1, as used. The two amounts are the record; this explains them.
+  exchangeRate       Decimal? @db.Decimal(18, 6)
   /// Tracking dimensions. Deliberately no foreign keys: posted lines are
   /// immutable, so deleting a project/phase/milestone must not need to touch them.
-  projectId   String?
-  phaseId     String?
-  milestoneId String?
+  projectId          String?
+  phaseId            String?
+  milestoneId        String?
+  /// The connected company this was with. Required on an account with a `connectedRole` (trigger).
+  connectedCompanyId String?
 
-  entry      JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  account    LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  reconciled ReconciledJournalLine?
+  connectedCompany ConnectedCompany?      @relation(fields: [connectedCompanyId], references: [id], onDelete: Restrict)
+  entry            JournalEntry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account          LedgerAccount          @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  reconciled       ReconciledJournalLine?
   /// R&D cost tag (Phase 9, R.1): kept apart because posted lines are immutable.
-  rdCostTag  RdCostTag?
+  rdCostTag        RdCostTag?
   /// The filed VAT return that counted this line, if any (roadmap 7.2).
-  vatReturn  VatReturnLine?
+  vatReturn        VatReturnLine?
 
   @@unique([entryId, lineNumber])
   @@index([accountId])
   @@index([projectId])
   @@index([phaseId])
+  @@index([connectedCompanyId])
   @@map("journal_lines")
+}
+
+enum ConnectedRelationship {
+  /// We own it, wholly or in part.
+  SUBSIDIARY
+  /// It owns us.
+  PARENT
+  /// The same people own both.
+  COMMON_OWNER
+}
+
+enum ConnectedAccountRole {
+  INVESTMENT
+  OWED_BY
+  OWED_TO
+}
+
+/// A company connected to this one: a separate legal person with books of its
+/// own. What it owes is read from the journal lines that name it, never stored.
+model ConnectedCompany {
+  id                 String                @id @default(uuid())
+  /// Unique ignoring case (index in the migration).
+  name               String
+  country            String
+  registrationNumber String?
+  relationship       ConnectedRelationship
+  /// Of its shares, by us (or of ours, by a parent). Required for a subsidiary (CHECK).
+  percentHeld        Decimal?              @db.Decimal(5, 2)
+  connectedFrom      DateTime?             @db.Date
+  connectedTo        DateTime?             @db.Date
+  /// Set when it is also a customer or supplier.
+  contactId          String?               @unique
+  /// What loans with it are agreed in, either way. Then every loan entry says how much of it (trigger).
+  loanCurrency       String                @default("GBP")
+  /// Interest and when a loan is to be repaid, as agreed; printed on its statement.
+  loanTerms          String?
+  notes              String?
+  isArchived         Boolean               @default(false)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  contact   Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  lines     JournalLine[]
+  documents ConnectedDocument[]
+
+  @@map("connected_companies")
+}
+
+enum ConnectedDocumentKind {
+  LOAN_AGREEMENT
+  OTHER
+}
+
+/// The signed paperwork behind money with a connected company. Same file rules
+/// as a receipt; never edited, and removable only by whoever uploaded it
+/// within 24 hours.
+model ConnectedDocument {
+  id           String                @id @default(uuid())
+  companyId    String
+  kind         ConnectedDocumentKind
+  fileName     String
+  contentType  String
+  size         Int
+  sha256       String
+  data         Bytes
+  uploadedById String?
+  createdAt    DateTime              @default(now())
+
+  company    ConnectedCompany @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  uploadedBy User?            @relation("ConnectedDocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@map("connected_company_documents")
+}
+
+/// The rate last used for a currency on a day, offered (never applied silently)
+/// the next time one is needed. Journal lines keep their own copy, so changing
+/// a row here changes nothing already in the books.
+model ExchangeRate {
+  id          String   @id @default(uuid())
+  currency    String
+  date        DateTime @db.Date
+  /// Foreign units per £1.
+  rate        Decimal  @db.Decimal(18, 6)
+  /// Where the figure came from: a bank receipt, a published rate…
+  source      String
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([currency, date])
+  @@map("exchange_rates")
+}
+
+/// The rate a currency's balances were restated at for a period end. A later
+/// row for the same day replaces an earlier one; its journal posts only the difference.
+model CurrencyRevaluation {
+  id          String   @id @default(uuid())
+  date        DateTime @db.Date
+  currency    String
+  /// Foreign units per £1.
+  rate        Decimal  @db.Decimal(18, 6)
+  source      String
+  /// Null when the balances were already worth that.
+  entryId     String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  entry     JournalEntry? @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  createdBy User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([date, currency])
+  @@index([entryId])
+  @@map("currency_revaluations")
 }
 
 /// A receipt or other proof of expense for a journal that has no document of
@@ -474,6 +607,7 @@ model Contact {
   customerPayments CustomerPayment[]
   bills            Bill[]
   supplierPayments SupplierPayment[]
+  connectedCompany ConnectedCompany?
 
   @@index([type])
   @@index([name])
@@ -997,16 +1131,21 @@ model BankAccount {
   /// Fixed once set (trigger): statements and matches were made against it.
   kind             BankAccountKind @default(BANK)
   ledgerAccountId  String          @unique
-  /// Six digits, no dashes: "309950". Null on a credit card.
+  /// What the account is kept in, and its statements with it. Fixed once set
+  /// (trigger). Anything but GBP makes every ledger line carry this currency.
+  currency         String          @default("GBP")
+  /// The bank's name; only on a foreign account, which has no sort code.
+  bankName         String?
+  /// Six digits, no dashes: "309950". Null on a credit card or a foreign account.
   sortCode         String?
-  /// Eight digits, **sealed** (`v1.<keyId>…`, see src/lib/accounting/bank-numbers.ts); a row
+  /// Eight digits (whatever its country uses on a foreign account), **sealed** (`v1.<keyId>…`, see src/lib/accounting/bank-numbers.ts); a row
   /// not yet converted by scripts/encrypt-bank-numbers.ts still holds the plain digits.
   /// Null on a credit card.
   accountNumber    String?
   /// A credit card's last four digits, to tell cards apart. The full card
   /// number is never stored. Null on a bank account.
   cardLastFour     String?
-  /// Keyed blind index of sort code + number (`<keyId>:<hex>`): what "no duplicate account"
+  /// Keyed blind index of sort code (or currency) + number (`<keyId>:<hex>`): what "no duplicate account"
   /// is enforced on, since two encryptions of one number never match. Null on legacy rows.
   accountNumberIdx String?         @unique
   /// How to read this bank's statement files: column names, date and number
@@ -1265,6 +1404,8 @@ model User {
   cashTransactions        CashTransaction[]        @relation("CashTransactionCreator")
   journalsCreated         JournalEntry[]           @relation("JournalCreator")
   journalsPosted          JournalEntry[]           @relation("JournalPoster")
+  exchangeRates           ExchangeRate[]
+  currencyRevaluations    CurrencyRevaluation[]
   invoicesCreated         Invoice[]                @relation("InvoiceCreator")
   invoicesApproved        Invoice[]                @relation("InvoiceApprover")
   creditNotesCreated      CreditNote[]             @relation("CreditNoteCreator")
@@ -1279,6 +1420,7 @@ model User {
   billsApproved           Bill[]                   @relation("BillApprover")
   billAttachments         BillAttachment[]         @relation("BillAttachmentUploader")
   journalAttachments      JournalAttachment[]      @relation("JournalAttachmentUploader")
+  connectedDocuments      ConnectedDocument[]      @relation("ConnectedDocumentUploader")
   shareEvents             ShareEvent[]             @relation("ShareEventCreator")
   receiptWaivers          ReceiptWaiver[]          @relation("ReceiptWaiverCreator")
   closedYears             FinancialYear[]          @relation("FinancialYearCloser")
@@ -1762,6 +1904,7 @@ enum ShareEventKind {
   ALLOTMENT
   TRANSFER
   CANCELLATION
+  SUBDIVISION
 }
 
 enum ShareConsideration {
@@ -1773,7 +1916,8 @@ model ShareClass {
   id           String    @id @default(uuid())
   name         String
   currency     String    @default("GBP")
-  /// Per share, exact to 6 places (£0.0001 is common). Fixed once the class has events.
+  /// Per share, exact to 6 places (£0.0001 is common). Today's value: once the class
+  /// has events only a SUBDIVISION moves it, and earlier values are read from those.
   nominalValue Decimal   @db.Decimal(18, 6)
   /// Prescribed particulars of rights (voting, dividend, capital), as both forms require.
   rights       String
@@ -1805,8 +1949,9 @@ model ShareMember {
   @@map("share_members")
 }
 
-/// One allotment, transfer or cancellation. `seq` orders events recorded on the same
-/// day. Shape per kind is enforced by CHECKs and triggers (migration `_add_share_register`).
+/// One allotment, transfer, cancellation or subdivision. `seq` orders events recorded on
+/// the same day. Shape per kind is enforced by CHECKs and triggers (migrations
+/// `_add_share_register` and `_add_share_subdivision`).
 model ShareEvent {
   id                String              @id @default(uuid())
   seq               BigInt              @unique @default(autoincrement())
@@ -1817,7 +1962,13 @@ model ShareEvent {
   memberId          String?
   fromMemberId      String?
   toMemberId        String?
+  /// SUBDIVISION: the number in issue afterwards, a whole multiple of `sharesBefore`.
   shares            Int
+  /// SUBDIVISION only: every share of the class in issue before it, and the nominal
+  /// value per share on each side. Applies to all holders, so it names no member.
+  sharesBefore      Int?
+  nominalBefore     Decimal?            @db.Decimal(18, 6)
+  nominalAfter      Decimal?            @db.Decimal(18, 6)
   /// ALLOTMENT only: issue price per share (nominal + premium).
   pricePerShare     Decimal?            @db.Decimal(18, 6)
   /// ALLOTMENT and CANCELLATION: unpaid per share.

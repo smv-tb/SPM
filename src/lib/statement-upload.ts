@@ -4,7 +4,7 @@ import { importProfileSchema } from "@/schemas/books";
 
 /**
  * Reads a statement upload (multipart: `file`, optional `profile` JSON,
- * optional `allowBalanceBreaks`). The file is held in memory only — it is
+ * optional `allowBalanceBreaks` and `allowLookalikes`). The file is held in memory only — it is
  * parsed, never stored or executed — and refused early if it is not a small
  * CSV/text file.
  */
@@ -41,5 +41,6 @@ export async function readStatementUpload(req: Request) {
     bytes: new Uint8Array(await file.arrayBuffer()),
     profile,
     allowBalanceBreaks: form.get("allowBalanceBreaks") === "true",
+    allowLookalikes: form.get("allowLookalikes") === "true",
   };
 }

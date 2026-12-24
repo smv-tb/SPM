@@ -104,8 +104,33 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   reconciliation_create: "create",
   reconciliation_with_invoices: "commit",
   reconciliation_create_and_reconcile: "commit",
+  reconciliation_transfer: "commit",
+  reconciliation_with_connected_company: "commit",
   reconciliation_auto: "commit",
   reconciliation_unreconcile: "delete",
+
+  report_trial_balance: "read",
+  report_profit_and_loss: "read",
+  report_balance_sheet: "read",
+  report_account_ledger: "read",
+  report_foreign_balances: "read",
+  exchange_rate_list: "read",
+  connected_company_list: "read",
+  report_aged_debtors: "read",
+  report_aged_creditors: "read",
+  vat_return_preview: "read",
+  contact_list: "read",
+  contact_get: "read",
+  invoice_list: "read",
+  invoice_get: "read",
+  bill_list: "read",
+  bill_get: "read",
+
+  funding_cash_flow: "read",
+  funding_variance: "read",
+  dashboard_summary: "read",
+
+  audit_list: "read",
 };
 
 /**
@@ -120,6 +145,8 @@ export const BOOKS_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "reconciliation_create",
   "reconciliation_with_invoices",
   "reconciliation_create_and_reconcile",
+  "reconciliation_transfer",
+  "reconciliation_with_connected_company",
   "reconciliation_auto",
   "reconciliation_unreconcile",
 ]);

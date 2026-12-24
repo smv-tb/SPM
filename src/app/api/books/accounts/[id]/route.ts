@@ -13,17 +13,22 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export const PATCH = withErrorHandler(async (req: NextRequest, { params }: RouteContext) => {
   const { id } = await params;
-  const body = await req.json();
+  // Authenticated before the body is even read (pentest PT-05): renaming needs books:post,
+  // which everyone with books:settings also has.
+  let guard = await requireBooks(req, "books:post");
+  if (!guard.ok) return guard.response;
 
-  const validation = accountUpdateSchema.safeParse(body);
+  const validation = accountUpdateSchema.safeParse(await req.json().catch(() => null));
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const data = validation.data;
 
   // Renaming is everyday bookkeeping; archiving or restructuring the chart is
   // not, so it takes the settings capability.
   const structural = data.isArchived !== undefined || data.code !== undefined || data.type !== undefined;
-  const guard = await requireBooks(req, structural ? "books:settings" : "books:post");
-  if (!guard.ok) return guard.response;
+  if (structural) {
+    guard = await requireBooks(req, "books:settings");
+    if (!guard.ok) return guard.response;
+  }
 
   try {
     const account = await prisma.$transaction(async (tx) => {

@@ -11,11 +11,14 @@ import {
   ShareRegisterError,
   allotmentPostingPence,
   formatMicro,
+  nominalOn,
   parseMicro,
   replay,
-  validateEvent,
+  subdivisionsOf,
+  validateNewSubdivision,
   type RegisterEvent,
   type ShareClassInfo,
+  type Subdivision,
 } from "./share-register";
 
 /**
@@ -25,7 +28,8 @@ import {
  *
  * Holdings are never stored: they are replayed from the events. The pure rules in
  * `share-register.ts` give the caller a message first; the triggers in the
- * `_add_share_register` migration are the backstop for anything that bypasses this.
+ * `_add_share_register` and `_add_share_subdivision` migrations are the backstop for
+ * anything that bypasses this.
  * Events are insert-only, so a mistake is put right by a new event.
  */
 
@@ -94,7 +98,7 @@ export async function createShareClass(tx: Tx, input: ShareClassInput, actor: Au
 export interface ShareClassPatch {
   name?: string;
   rights?: string;
-  /** Allowed only while the class has no events (the database refuses it otherwise). */
+  /** Allowed only while the class has no events; after that only `subdivideShares` moves it. */
   nominalValue?: string;
   archived?: boolean;
 }
@@ -203,20 +207,30 @@ async function lockClassAndLoadEvents(tx: Tx, classId: string) {
 }
 
 export function toRegisterEvent(row: {
-  kind: "ALLOTMENT" | "TRANSFER" | "CANCELLATION";
+  kind: "ALLOTMENT" | "TRANSFER" | "CANCELLATION" | "SUBDIVISION";
   date: Date;
   classId: string;
   memberId: string | null;
   fromMemberId: string | null;
   toMemberId: string | null;
   shares: number;
+  sharesBefore: number | null;
+  nominalBefore: Prisma.Decimal | null;
+  nominalAfter: Prisma.Decimal | null;
   pricePerShare: Prisma.Decimal | null;
   unpaidPerShare: Prisma.Decimal | null;
+  journalId: string | null;
 }): RegisterEvent {
   const date = ledgerDateKey(row.date);
   const micro = (d: Prisma.Decimal | null) => (d ? parseMicro(d.toFixed()) : 0n);
   if (row.kind === "ALLOTMENT") {
-    return { kind: "ALLOTMENT", date, classId: row.classId, memberId: row.memberId!, shares: row.shares, priceMicro: micro(row.pricePerShare), unpaidMicro: micro(row.unpaidPerShare) };
+    return { kind: "ALLOTMENT", date, classId: row.classId, memberId: row.memberId!, shares: row.shares, priceMicro: micro(row.pricePerShare), unpaidMicro: micro(row.unpaidPerShare), posted: row.journalId !== null };
+  }
+  if (row.kind === "SUBDIVISION") {
+    return {
+      kind: "SUBDIVISION", date, classId: row.classId, sharesBefore: row.sharesBefore!, sharesAfter: row.shares,
+      nominalBeforeMicro: micro(row.nominalBefore), nominalAfterMicro: micro(row.nominalAfter),
+    };
   }
   if (row.kind === "TRANSFER") {
     return { kind: "TRANSFER", date, classId: row.classId, fromMemberId: row.fromMemberId!, toMemberId: row.toMemberId!, shares: row.shares };
@@ -235,10 +249,7 @@ async function assertLiveMembers(tx: Tx, ids: string[]) {
 
 /** Checks the new event against the class's whole history (including a backdated one). */
 async function checkAgainstHistory(event: RegisterEvent, existing: RegisterEvent[], info: Map<string, ShareClassInfo>) {
-  await guarded(() => {
-    validateEvent(event, info);
-    replay([...existing, event], info, "9999-12-31");
-  });
+  await guarded(() => replay([...existing, event], info, "9999-12-31"));
 }
 
 interface EventCommon {
@@ -276,6 +287,9 @@ const auditableEvent = (e: {
   fromMemberId: string | null;
   toMemberId: string | null;
   shares: number;
+  sharesBefore: number | null;
+  nominalBefore: Prisma.Decimal | null;
+  nominalAfter: Prisma.Decimal | null;
   pricePerShare: Prisma.Decimal | null;
   unpaidPerShare: Prisma.Decimal | null;
   consideration: string | null;
@@ -296,6 +310,9 @@ const auditableEvent = (e: {
   considerationNote: e.considerationNote,
   authority: e.authority,
   journalId: e.journalId,
+  ...(e.kind === "SUBDIVISION"
+    ? { sharesBefore: e.sharesBefore, nominalBefore: e.nominalBefore?.toFixed() ?? null, nominalAfter: e.nominalAfter?.toFixed() ?? null }
+    : {}),
 });
 
 export async function allotShares(tx: Tx, input: AllotmentInput, actor: AuditActor) {
@@ -325,7 +342,8 @@ export async function allotShares(tx: Tx, input: AllotmentInput, actor: AuditAct
   let journalId: string | null = null;
 
   if (wantsPosting) {
-    const nominalMicro = info.get(cls.id)!.nominalMicro;
+    // The nominal value on the day, which for a backdated allotment may not be today's.
+    const nominalMicro = nominalOn(subdivisionsOf(existing, cls.id), info.get(cls.id)!.nominalMicro, event.date);
     const pence = await guarded(() => allotmentPostingPence(event, nominalMicro));
     const lines: { accountId: string; debit: number; credit: number; description: string }[] = [];
     const description = `${input.shares} ${cls.name} shares`;
@@ -463,5 +481,72 @@ export async function cancelShares(tx: Tx, input: CancellationInput, actor: Audi
     },
   });
   await recordAudit(tx, { actor, action: "share_event.cancel", entityType: "ShareEvent", entityId: created.id, after: auditableEvent(created) });
+  return created;
+}
+
+export interface SubdivisionInput {
+  /** The day the resolution took effect. */
+  date: Date;
+  classId: string;
+  /** Every share of the class in issue before it. */
+  sharesBefore: number;
+  /** Nominal value per share before, decimal string. */
+  nominalBefore: string;
+  /** A whole multiple of `sharesBefore`. */
+  sharesAfter: number;
+  nominalAfter: string;
+  /** The resolution, and the filing that reported it. */
+  authority: string;
+}
+
+/**
+ * Subdivides a class: every holding is multiplied by the same whole number and the
+ * nominal value per share divides by it. It stays the same class, with the same rights,
+ * and share capital does not change, so nothing posts to the ledger. The class row
+ * moves to the new nominal value here, in the same transaction.
+ */
+export async function subdivideShares(tx: Tx, input: SubdivisionInput, actor: AuditActor) {
+  const { cls, existing, info } = await lockClassAndLoadEvents(tx, input.classId);
+  const authority = text(input.authority, "Authority", 500);
+  const event: Subdivision = {
+    kind: "SUBDIVISION",
+    date: ledgerDateKey(input.date),
+    classId: cls.id,
+    sharesBefore: input.sharesBefore,
+    sharesAfter: input.sharesAfter,
+    nominalBeforeMicro: await guarded(() => parseMicro(input.nominalBefore)),
+    nominalAfterMicro: await guarded(() => parseMicro(input.nominalAfter)),
+  };
+  await guarded(() => validateNewSubdivision(event, existing, info.get(cls.id)!));
+  await checkAgainstHistory(event, existing, info);
+
+  const nominalAfter = formatMicro(event.nominalAfterMicro);
+  // The event goes first: the database lets the class's nominal value move only to match one.
+  const created = await tx.shareEvent.create({
+    data: {
+      kind: "SUBDIVISION",
+      date: input.date,
+      classId: cls.id,
+      shares: event.sharesAfter,
+      sharesBefore: event.sharesBefore,
+      nominalBefore: formatMicro(event.nominalBeforeMicro),
+      nominalAfter,
+      authority,
+      createdById: userId(actor),
+    },
+  });
+  await recordAudit(tx, { actor, action: "share_event.subdivide", entityType: "ShareEvent", entityId: created.id, after: auditableEvent(created) });
+
+  if (event.nominalAfterMicro !== info.get(cls.id)!.nominalMicro) {
+    const after = await tx.shareClass.update({ where: { id: cls.id }, data: { nominalValue: nominalAfter } });
+    await recordAudit(tx, {
+      actor,
+      action: "share_class.subdivide",
+      entityType: "ShareClass",
+      entityId: cls.id,
+      before: auditableClass(cls),
+      after: auditableClass(after),
+    });
+  }
   return created;
 }

@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
-import { allotmentPostingPence, parseMicro, ShareRegisterError } from "@/lib/companies-house/share-register";
+import { allotmentPostingPence, nominalOn, parseMicro, ShareRegisterError } from "@/lib/companies-house/share-register";
 import { PieChart, Plus } from "lucide-react";
 
 interface ClassRow { id: string; name: string; currency: string; nominalValue: string; rights: string; archived: boolean }
@@ -22,6 +22,7 @@ interface MemberRow { id: string; kind: string; name: string; address: string; a
 interface EventRow {
   id: string; seq: string; kind: string; date: string; classId: string;
   memberId: string | null; fromMemberId: string | null; toMemberId: string | null; shares: number;
+  sharesBefore: number | null; nominalBefore: string | null; nominalAfter: string | null;
   pricePerShare: string | null; unpaidPerShare: string | null; consideration: string | null;
   considerationNote: string | null; authority: string | null; journalId: string | null;
 }
@@ -40,21 +41,24 @@ interface Props {
   classes: ClassRow[];
   members: MemberRow[];
   events: EventRow[];
+  /** Every subdivision, oldest first: `events` stops at the latest few hundred. */
+  subdivisions?: EventRow[];
   eventCount: number;
   banks: { id: string; code: string; name: string }[];
   canEdit: boolean;
 }
 
 type Tab = "register" | "events" | "classes" | "members";
-type EventKind = "ALLOTMENT" | "TRANSFER" | "CANCELLATION";
+type EventKind = "ALLOTMENT" | "TRANSFER" | "CANCELLATION" | "SUBDIVISION";
 
-const KIND_LABEL: Record<string, string> = { ALLOTMENT: "Allotment", TRANSFER: "Transfer", CANCELLATION: "Cancellation" };
+const KIND_LABEL: Record<string, string> = { ALLOTMENT: "Allotment", TRANSFER: "Transfer", CANCELLATION: "Cancellation", SUBDIVISION: "Subdivision" };
 const number = new Intl.NumberFormat("en-GB");
 
 /** Names a field in a server message, which on its own says only "Too small". */
 const FIELD_LABEL: Record<string, string> = {
   name: "Name", nominalValue: "Nominal value", rights: "Rights", address: "Service address",
   date: "Date", shares: "Number of shares", pricePerShare: "Price per share", unpaidPerShare: "Unpaid per share",
+  sharesBefore: "Shares before", sharesAfter: "Shares after", nominalBefore: "Nominal value before", nominalAfter: "Nominal value after",
   authority: "Authority", considerationNote: "Consideration note",
 };
 
@@ -69,9 +73,10 @@ interface EventForm {
   kind: EventKind; date: string; classId: string; memberId: string; fromMemberId: string; toMemberId: string;
   shares: string; pricePerShare: string; unpaidPerShare: string; consideration: "CASH" | "NON_CASH";
   considerationNote: string; authority: string; postToLedger: boolean; bankAccountId: string;
+  sharesBefore: string; nominalBefore: string; sharesAfter: string; nominalAfter: string;
 }
 
-export function SharesClient({ asAt, today, register, classes, members, events, eventCount, banks, canEdit }: Props) {
+export function SharesClient({ asAt, today, register, classes, members, events, subdivisions = [], eventCount, banks, canEdit }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("register");
   const [busy, setBusy] = useState(false);
@@ -115,6 +120,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
       kind, date: today, classId: liveClasses[0]?.id ?? "", memberId: "", fromMemberId: "", toMemberId: "",
       shares: "", pricePerShare: liveClasses[0]?.nominalValue ?? "", unpaidPerShare: "0", consideration: "CASH",
       considerationNote: "", authority: "", postToLedger: true, bankAccountId: banks[0]?.id ?? "",
+      sharesBefore: "", nominalBefore: liveClasses[0]?.nominalValue ?? "", sharesAfter: "", nominalAfter: "",
     });
   }
 
@@ -154,6 +160,22 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   async function saveEvent() {
     if (!eventForm) return;
     const f = eventForm;
+    if (f.kind === "SUBDIVISION") {
+      const missing = requiredMessage([
+        ...(!f.sharesBefore ? ["Shares before"] : []),
+        ...(!f.nominalBefore.trim() ? ["Nominal value before"] : []),
+        ...(!f.sharesAfter ? ["Shares after"] : []),
+        ...(!f.nominalAfter.trim() ? ["Nominal value after"] : []),
+        ...(!f.authority.trim() ? ["Authority"] : []),
+      ]);
+      if (missing) { setError(missing); return; }
+      const body = {
+        kind: f.kind, date: f.date, classId: f.classId, sharesBefore: Number(f.sharesBefore), nominalBefore: f.nominalBefore.trim(),
+        sharesAfter: Number(f.sharesAfter), nominalAfter: f.nominalAfter.trim(), authority: f.authority,
+      };
+      if (await send("/api/company/share-events", "POST", body)) closeEvent();
+      return;
+    }
     const common = { date: f.date, classId: f.classId, shares: Number(f.shares) };
     const body =
       f.kind === "ALLOTMENT"
@@ -175,16 +197,20 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
     const shares = Number(eventForm.shares);
     if (!cls || !Number.isInteger(shares) || shares <= 0) return null;
     try {
+      // A backdated allotment is split at the nominal value of its day, not today's.
+      const history = subdivisions.filter((s) => s.classId === cls.id).map((s) => ({
+        date: s.date, nominalBeforeMicro: parseMicro(s.nominalBefore!), nominalAfterMicro: parseMicro(s.nominalAfter!),
+      }));
       const p = allotmentPostingPence(
         { shares, priceMicro: parseMicro(eventForm.pricePerShare), unpaidMicro: parseMicro(eventForm.unpaidPerShare || "0") },
-        parseMicro(cls.nominalValue),
+        nominalOn(history, parseMicro(cls.nominalValue), eventForm.date),
       );
       return { paid: Number(p.paid), unpaid: Number(p.unpaid), capital: Number(p.capital), premium: Number(p.premium) };
     } catch (e) {
       if (e instanceof ShareRegisterError) return null; // half-typed amounts: show no preview
       throw e;
     }
-  }, [eventForm, classes]);
+  }, [eventForm, classes, subdivisions]);
 
   const classTotals = new Map(register.statement.classes.map((c) => [c.classId, c.shares]));
   const tabs: { id: Tab; label: string }[] = [
@@ -313,7 +339,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
           <Card>
             <CardContent className="px-0 py-0">
               {events.length === 0 ? (
-                <EmptyState icon={PieChart} title="Nothing recorded" description="Allotments, transfers and cancellations appear here, newest first." />
+                <EmptyState icon={PieChart} title="Nothing recorded" description="Allotments, transfers, cancellations and subdivisions appear here, newest first." />
               ) : (
                 <table className="w-full text-sm">
                   <thead className="text-xs uppercase tracking-wider text-muted-foreground">
@@ -331,12 +357,13 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                       <tr key={e.id}>
                         <td className="px-5 py-3 tabular-nums">{e.date}</td>
                         <td className="px-3 py-3"><Badge variant={e.kind === "ALLOTMENT" ? "success" : e.kind === "CANCELLATION" ? "warning" : "info"} size="sm">{KIND_LABEL[e.kind]}</Badge></td>
-                        <td className="px-3 py-3">{e.kind === "TRANSFER" ? `${memberName(e.fromMemberId)} → ${memberName(e.toMemberId)}` : memberName(e.memberId)}</td>
+                        <td className="px-3 py-3">{e.kind === "TRANSFER" ? `${memberName(e.fromMemberId)} → ${memberName(e.toMemberId)}` : e.kind === "SUBDIVISION" ? "All holders" : memberName(e.memberId)}</td>
                         <td className="px-3 py-3 text-muted-foreground">{className(e.classId)}</td>
-                        <td className="px-3 py-3 text-right tabular-nums">{number.format(e.shares)}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{e.kind === "SUBDIVISION" ? `${number.format(e.sharesBefore ?? 0)} → ${number.format(e.shares)}` : number.format(e.shares)}</td>
                         <td className="px-5 py-3 text-xs text-muted-foreground">
                           {e.kind === "ALLOTMENT" && <>£{e.pricePerShare} a share{e.unpaidPerShare && e.unpaidPerShare !== "0" ? `, £${e.unpaidPerShare} unpaid` : ""}; {e.consideration === "CASH" ? (e.journalId ? "posted to the ledger" : "not posted") : `non-cash: ${e.considerationNote}`}</>}
                           {e.kind === "CANCELLATION" && (e.unpaidPerShare && e.unpaidPerShare !== "0" ? `£${e.unpaidPerShare} unpaid cancelled` : "fully paid")}
+                          {e.kind === "SUBDIVISION" && <>nominal £{e.nominalBefore} → £{e.nominalAfter} a share</>}
                           {e.authority && <span className="block">Authority: {e.authority}</span>}
                         </td>
                       </tr>
@@ -438,7 +465,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                 <Input id="class-name" maxLength={100} placeholder="e.g. Ordinary" value={classForm.name ?? ""} onChange={(e) => setClassForm({ ...classForm, name: e.target.value })} /></div>
               <div><FormLabel htmlFor="class-nominal">Nominal value per share (£)</FormLabel>
                 <Input id="class-nominal" inputMode="decimal" placeholder="e.g. 0.0001" value={classForm.nominalValue ?? ""} onChange={(e) => setClassForm({ ...classForm, nominalValue: e.target.value })} />
-                {!classForm.isNew && <p className="mt-1 text-xs text-muted-foreground">Cannot be changed once shares have been allotted in this class.</p>}</div>
+                {!classForm.isNew && <p className="mt-1 text-xs text-muted-foreground">Once shares have been allotted in this class, only a subdivision changes it.</p>}</div>
               <div><FormLabel htmlFor="class-rights">Rights</FormLabel>
                 <Textarea id="class-rights" rows={4} placeholder="e.g. Voting, dividend and capital rights, as in the articles" value={classForm.rights ?? ""} onChange={(e) => setClassForm({ ...classForm, rights: e.target.value })} /></div>
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -487,18 +514,30 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><FormLabel htmlFor="ev-kind">What happened</FormLabel>
                   <Select id="ev-kind" value={eventForm.kind} onChange={(e) => setEventForm({ ...eventForm, kind: e.target.value as EventKind })}>
-                    <option value="ALLOTMENT">Allotment of new shares</option><option value="TRANSFER">Transfer between members</option><option value="CANCELLATION">Cancellation (buy-back or redemption)</option>
+                    <option value="ALLOTMENT">Allotment of new shares</option><option value="TRANSFER">Transfer between members</option><option value="CANCELLATION">Cancellation (buy-back or redemption)</option><option value="SUBDIVISION">Subdivision</option>
                   </Select></div>
                 <div><FormLabel htmlFor="ev-date">Date</FormLabel>
                   <Input id="ev-date" type="date" value={eventForm.date} onChange={(e) => setEventForm({ ...eventForm, date: e.target.value })} /></div>
                 <div><FormLabel htmlFor="ev-class">Share class</FormLabel>
-                  <Select id="ev-class" value={eventForm.classId} onChange={(e) => setEventForm({ ...eventForm, classId: e.target.value, pricePerShare: eventForm.kind === "ALLOTMENT" ? classes.find((c) => c.id === e.target.value)?.nominalValue ?? "" : eventForm.pricePerShare })}>
+                  <Select id="ev-class" value={eventForm.classId} onChange={(e) => setEventForm({ ...eventForm, classId: e.target.value, pricePerShare: eventForm.kind === "ALLOTMENT" ? classes.find((c) => c.id === e.target.value)?.nominalValue ?? "" : eventForm.pricePerShare, nominalBefore: classes.find((c) => c.id === e.target.value)?.nominalValue ?? "" })}>
                     {liveClasses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select></div>
-                <div><FormLabel htmlFor="ev-shares">Number of shares</FormLabel>
-                  <Input id="ev-shares" inputMode="numeric" value={eventForm.shares} onChange={(e) => setEventForm({ ...eventForm, shares: e.target.value.replace(/[^\d]/g, "") })} /></div>
+                {eventForm.kind !== "SUBDIVISION" && (
+                  <div><FormLabel htmlFor="ev-shares">Number of shares</FormLabel>
+                    <Input id="ev-shares" inputMode="numeric" value={eventForm.shares} onChange={(e) => setEventForm({ ...eventForm, shares: e.target.value.replace(/[^\d]/g, "") })} /></div>
+                )}
 
-                {eventForm.kind === "TRANSFER" ? (<>
+                {eventForm.kind === "SUBDIVISION" ? (<>
+                  <div className="sm:col-start-1"><FormLabel htmlFor="ev-shares-before">Shares before</FormLabel>
+                    <Input id="ev-shares-before" inputMode="numeric" value={eventForm.sharesBefore} onChange={(e) => setEventForm({ ...eventForm, sharesBefore: e.target.value.replace(/[^\d]/g, "") })} />
+                    <p className="mt-1 text-xs text-muted-foreground">Every share of the class in issue on that date.</p></div>
+                  <div><FormLabel htmlFor="ev-nominal-before">Nominal value before (£)</FormLabel>
+                    <Input id="ev-nominal-before" inputMode="decimal" value={eventForm.nominalBefore} onChange={(e) => setEventForm({ ...eventForm, nominalBefore: e.target.value })} /></div>
+                  <div><FormLabel htmlFor="ev-shares-after">Shares after</FormLabel>
+                    <Input id="ev-shares-after" inputMode="numeric" value={eventForm.sharesAfter} onChange={(e) => setEventForm({ ...eventForm, sharesAfter: e.target.value.replace(/[^\d]/g, "") })} /></div>
+                  <div><FormLabel htmlFor="ev-nominal-after">Nominal value after (£)</FormLabel>
+                    <Input id="ev-nominal-after" inputMode="decimal" value={eventForm.nominalAfter} onChange={(e) => setEventForm({ ...eventForm, nominalAfter: e.target.value })} /></div>
+                </>) : eventForm.kind === "TRANSFER" ? (<>
                   <div><FormLabel htmlFor="ev-from">From</FormLabel>
                     <Select id="ev-from" value={eventForm.fromMemberId} onChange={(e) => setEventForm({ ...eventForm, fromMemberId: e.target.value })}>
                       <option value="">Choose a member</option>{liveMembers.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</Select></div>
@@ -531,7 +570,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                 )}
                 {eventForm.kind !== "TRANSFER" && (
                   <div className="sm:col-span-2"><FormLabel htmlFor="ev-authority">Authority</FormLabel>
-                    <Input id="ev-authority" maxLength={500} placeholder="e.g. Board minute or resolution reference" value={eventForm.authority} onChange={(e) => setEventForm({ ...eventForm, authority: e.target.value })} /></div>
+                    <Input id="ev-authority" maxLength={500} placeholder={eventForm.kind === "SUBDIVISION" ? "e.g. Resolution date and SH02 filing date" : "e.g. Board minute or resolution reference"} value={eventForm.authority} onChange={(e) => setEventForm({ ...eventForm, authority: e.target.value })} /></div>
                 )}
               </div>
 
@@ -559,6 +598,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                 </div>
               )}
               {eventForm.kind === "CANCELLATION" && <p className="text-xs text-muted-foreground">This changes the register only. Paying the member for a buy-back is an ordinary journal; ask your accountant how it should be booked.</p>}
+              {eventForm.kind === "SUBDIVISION" && <p className="text-xs text-muted-foreground">Every holding in the class is multiplied by the same number. The aggregate nominal value stays the same, so nothing is posted to the ledger. Check the figures first: a recorded subdivision cannot be edited, deleted or reversed.</p>}
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             </div>
             <DialogFooter>

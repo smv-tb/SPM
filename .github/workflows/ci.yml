@@ -1,7 +1,8 @@
 name: CI
 
-# Kept deliberately small. Both job names are required checks on main, so don't
-# rename them or add a `paths` filter: a check that never reports blocks the merge.
+# Kept deliberately small. `check` and `secrets` are required checks on main
+# (`db` and `image` can be added to them once they have run green), so don't
+# rename jobs or add a `paths` filter: a check that never reports blocks the merge.
 on:
   # Pull requests only. main requires branches to be up to date, so a second run
   # after the merge would test the same code again.
@@ -37,6 +38,47 @@ jobs:
       - run: yarn lint
       - run: yarn vitest run
       - run: yarn npm audit --severity high
+
+  # `yarn test:db`: migrations, the Postgres rules and the ledger services on a
+  # throwaway cluster the script creates. The runner image ships PostgreSQL 16,
+  # the same major version as docker-compose.yml.
+  db:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm i -g corepack@0.36.0 && corepack enable
+      - run: yarn install --immutable
+      - run: yarn prisma generate
+        env:
+          DATABASE_URL: postgresql://build:build@127.0.0.1:1/build
+      - run: echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - run: yarn test:db
+
+  # Builds the production image as deploy.sh does on the server, then scans it.
+  # Fails on HIGH/CRITICAL findings that have a fix; accept one in .trivyignore
+  # with a reason.
+  image:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t smartvie-pm:ci .
+      - name: Scan the image with Trivy
+        env:
+          TRIVY_VERSION: 0.77.0
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o trivy.tgz
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          tar xzf trivy.tgz trivy
+          ./trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore --exit-code 1 smartvie-pm:ci
 
   secrets:
     if: ${{ !github.event.pull_request.draft }}

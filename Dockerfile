@@ -6,7 +6,7 @@ WORKDIR /app
 
 RUN npm i -g corepack@0.36.0 && corepack enable && corepack prepare yarn@4.9.0 --activate
 
-COPY package.json yarn.lock .yarnrc.yml .yarn ./
+COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn install --immutable
 
 COPY . .
@@ -30,7 +30,8 @@ FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f8
 WORKDIR /app
 
 RUN npm i -g corepack@0.36.0 && corepack enable && corepack prepare yarn@4.9.0 --activate
-RUN apk add --no-cache libc6-compat wget
+# `apk upgrade` takes Alpine's security fixes released since the pinned base image.
+RUN apk upgrade --no-cache && apk add --no-cache libc6-compat wget
 
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
@@ -63,7 +64,7 @@ COPY --from=builder /app/.next/static /app/.next/static
 # never ship to the server.
 RUN rm -rf /app/node_modules
 
-COPY package.json yarn.lock .yarnrc.yml .yarn ./
+COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn workspaces focus --all --production && yarn cache clean --all
 
 # Generate the Prisma client here, as root, so the container needs no write
@@ -71,6 +72,13 @@ RUN yarn workspaces focus --all --production && yarn cache clean --all
 RUN DATABASE_URL=postgresql://build:build@127.0.0.1:1/build node node_modules/prisma/build/index.js generate
 
 RUN rm -f /app/yarn.lock /app/.yarnrc.yml
+
+# The container runs only `node` (docker-entrypoint.sh calls Prisma and the server
+# directly), so drop the package managers: the npm bundled with the base image
+# carries its own vulnerable copies of tar, undici and others (CI's Trivy scan).
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* /root/.cache/node \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx
 
 COPY docker-entrypoint.sh server-wrapper.mjs trusted-proxy.mjs next-esm-loader.mjs register-loader.mjs /app/
 RUN chmod +x /app/docker-entrypoint.sh

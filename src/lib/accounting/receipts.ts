@@ -18,7 +18,7 @@ export const MAX_RECEIPTS_PER_JOURNAL = 10;
 export const RECEIPT_REMOVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Journal source types that never need a receipt: a reversal undoes, an opening balance carries forward. */
-export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE"] as const;
+export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE", "REVALUATION"] as const;
 
 /** The document that posted a journal, if any; its paperwork lives there. */
 export type JournalDocument = "invoice" | "credit note" | "customer payment" | "bill" | "supplier payment" | "share allotment";
@@ -28,7 +28,7 @@ export type JournalDocument = "invoice" | "credit note" | "customer payment" | "
  * or to an asset bought (equipment, prepayments) — the accounts a bill line
  * may use. Debtors, banks, cards, VAT and the rest are not purchases.
  */
-export function lineNeedsReceipt(line: { debit: number; account: { code: string; type: string } }): boolean {
+export function lineNeedsReceipt(line: { debit: number; account: { code: string; type: string; connectedRole?: string | null } }): boolean {
   return line.debit > 0 && isBillAccount(line.account);
 }
 
@@ -77,9 +77,17 @@ export function canRemoveReceipt(
   userId: string | null,
   now: Date = new Date()
 ): boolean {
-  if (journalStatus === "DRAFT") return true;
-  if (!userId || receipt.uploadedById !== userId) return false;
-  return now.getTime() - receipt.createdAt.getTime() < RECEIPT_REMOVAL_WINDOW_MS;
+  return journalStatus === "DRAFT" || isOwnRecentUpload(receipt, userId, now);
+}
+
+/** Their own upload, still within the removal window. */
+export function isOwnRecentUpload(
+  file: { uploadedById: string | null; createdAt: Date },
+  userId: string | null,
+  now: Date = new Date()
+): boolean {
+  if (!userId || file.uploadedById !== userId) return false;
+  return now.getTime() - file.createdAt.getTime() < RECEIPT_REMOVAL_WINDOW_MS;
 }
 
 /** Offered as one-click reasons for "No receipt needed"; any other wording may be typed. */

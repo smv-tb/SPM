@@ -14,6 +14,10 @@ import { registerCustomFieldTools } from "./custom-fields";
 import { registerAssignmentTools } from "./assignments";
 import { registerReconciliationTools } from "./reconciliation";
 import { registerJournalTools } from "./journals";
+import { registerBooksReportTools } from "./books-reports";
+import { registerBooksDocumentTools } from "./books-documents";
+import { registerFundingAnalyticsTools } from "./funding-analytics";
+import { registerAuditTools } from "./audit";
 
 export function registerAllTools(
   handlers: Map<string, (args: Record<string, unknown>) => Promise<unknown>>
@@ -34,4 +38,8 @@ export function registerAllTools(
   registerAssignmentTools(handlers);
   registerReconciliationTools(handlers);
   registerJournalTools(handlers);
+  registerBooksReportTools(handlers);
+  registerBooksDocumentTools(handlers);
+  registerFundingAnalyticsTools(handlers);
+  registerAuditTools(handlers);
 }

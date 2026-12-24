@@ -46,7 +46,7 @@ export default async function JournalsPage({ searchParams }: PageProps) {
   // instead of an empty table that looks like "no journals".
   const page = Math.min(Math.max(1, Math.floor(Number(params.page)) || 1), lastPage);
 
-  const [entries, accounts] = await Promise.all([
+  const [entries, accounts, companies] = await Promise.all([
     prisma.journalEntry.findMany({
       where,
       include: { lines: { select: { debit: true } } },
@@ -56,8 +56,13 @@ export default async function JournalsPage({ searchParams }: PageProps) {
     }),
     prisma.ledgerAccount.findMany({
       where: { isArchived: false },
-      select: { id: true, code: true, name: true, type: true },
+      select: { id: true, code: true, name: true, type: true, connectedRole: true },
       orderBy: { code: "asc" },
+    }),
+    prisma.connectedCompany.findMany({
+      where: { isArchived: false },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
     }),
   ]);
 
@@ -76,6 +81,7 @@ export default async function JournalsPage({ searchParams }: PageProps) {
     <JournalsClient
       initialEntries={rows}
       accounts={accounts}
+      companies={companies}
       canPost={hasPermission(session, "books:post")}
       filters={{ status, from: from ? ledgerDateKey(from) : "", to: to ? ledgerDateKey(to) : "" }}
       pagination={{ page, pageSize: PAGE_SIZE, total }}

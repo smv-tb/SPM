@@ -13,10 +13,11 @@ import { NO_RECEIPT_SOURCES, lineNeedsReceipt } from "./receipts";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** A debit to an expense, or to an asset that is not trade debtors or a bank (`isBillAccount`). */
+/** A debit to an expense, or to an asset that is not trade debtors, a bank or owed by a connected company (`isBillAccount`). */
 export const receiptLineWhere: Prisma.JournalLineWhereInput = {
   debit: { gt: 0 },
   account: {
+    connectedRole: null,
     OR: [
       { type: "EXPENSE" },
       { type: "ASSET", code: { not: SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS }, NOT: { code: { startsWith: "12" } } },
@@ -79,7 +80,7 @@ export async function loadMissingReceipts(
       bill: { select: { id: true, supplierName: true, supplierReference: true } },
       lines: {
         orderBy: { lineNumber: "asc" },
-        select: { debit: true, credit: true, account: { select: { code: true, name: true, type: true } } },
+        select: { debit: true, credit: true, account: { select: { code: true, name: true, type: true, connectedRole: true } } },
       },
     },
   });

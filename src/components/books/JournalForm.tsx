@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select-native";
 import { FormLabel } from "@/components/ui/form-label";
 import { clientFetch } from "@/lib/client-fetch";
-import { formatPence, toPence } from "@/lib/money";
+import { formatPence, fromPence, toPence } from "@/lib/money";
+import { FOREIGN_CURRENCIES, toRate, toSterling } from "@/lib/currency";
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABEL, type AccountType } from "@/lib/accounting/chart";
 import { calendarDateKey } from "@/lib/accounting/dates";
 import { Plus, Trash2 } from "lucide-react";
@@ -16,6 +17,8 @@ export interface BooksAccount {
   code: string;
   name: string;
   type: AccountType;
+  /** Set on the accounts kept company by company: each line says which. */
+  connectedRole?: string | null;
 }
 
 export interface JournalLineValue {
@@ -23,6 +26,16 @@ export interface JournalLineValue {
   description: string;
   debit: string;
   credit: string;
+  /** What the line was in another currency; null on an ordinary sterling line. */
+  foreign: ForeignValue | null;
+  connectedCompanyId: string;
+}
+
+export interface ForeignValue {
+  currency: string;
+  amount: string;
+  rate: string;
+  side: "debit" | "credit";
 }
 
 export interface ExistingJournal {
@@ -35,11 +48,17 @@ export interface ExistingJournal {
     description: string | null;
     debit: number;
     credit: number;
+    currency: string | null;
+    /** Integer minor units, signed like debit − credit. */
+    currencyAmount: number | null;
+    exchangeRate: string | null;
+    connectedCompanyId?: string | null;
   }[];
 }
 
 interface Props {
   accounts: BooksAccount[];
+  companies?: { id: string; name: string }[];
   entry?: ExistingJournal | null;
   onSaved: () => void;
   onCancel: () => void;
@@ -51,7 +70,24 @@ interface Problem {
   line?: number;
 }
 
-const emptyLine = (): JournalLineValue => ({ accountId: "", description: "", debit: "", credit: "" });
+const emptyLine = (): JournalLineValue => ({ accountId: "", description: "", debit: "", credit: "", foreign: null, connectedCompanyId: "" });
+
+/** The line with its sterling side worked out from the foreign amount, once both figures can be read. */
+function withForeign(line: JournalLineValue, foreign: ForeignValue): JournalLineValue {
+  let sterling = "";
+  try {
+    const pence = toSterling(toPence(foreign.amount), toRate(foreign.rate));
+    if (pence > 0) sterling = fromPence(pence);
+  } catch {
+    // Still being typed: no sterling figure yet.
+  }
+  return {
+    ...line,
+    foreign,
+    debit: foreign.side === "debit" ? sterling : "",
+    credit: foreign.side === "credit" ? sterling : "",
+  };
+}
 
 /** Pence for the running totals; unparseable text shows as zero until submit reports it. */
 function safePence(value: string): number {
@@ -63,7 +99,7 @@ function safePence(value: string): number {
   }
 }
 
-export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
+export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel }: Props) {
   const [date, setDate] = useState(entry?.date ?? calendarDateKey());
   const [memo, setMemo] = useState(entry?.memo ?? "");
   const [reference, setReference] = useState(entry?.reference ?? "");
@@ -74,6 +110,16 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
           description: l.description ?? "",
           debit: l.debit ? (l.debit / 100).toFixed(2) : "",
           credit: l.credit ? (l.credit / 100).toFixed(2) : "",
+          foreign:
+            l.currency && l.currencyAmount !== null && l.exchangeRate
+              ? {
+                  currency: l.currency,
+                  amount: fromPence(Math.abs(l.currencyAmount)),
+                  rate: l.exchangeRate,
+                  side: l.credit ? "credit" : "debit",
+                }
+              : null,
+          connectedCompanyId: l.connectedCompanyId ?? "",
         }))
       : [emptyLine(), emptyLine()]
   );
@@ -94,8 +140,33 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
     return groups;
   }, [accounts]);
 
+  const perCompany = (line: JournalLineValue) =>
+    accounts.some((a) => a.id === line.accountId && a.connectedRole);
+
   function setLine(index: number, patch: Partial<JournalLineValue>) {
     setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
+  }
+
+  function setForeign(index: number, patch: Partial<ForeignValue>) {
+    setLines((prev) =>
+      prev.map((l, i) => (i === index && l.foreign ? withForeign(l, { ...l.foreign, ...patch }) : l))
+    );
+  }
+
+  /** Typing on one side clears the other, and a foreign amount follows to that side. */
+  function setSide(index: number, side: "debit" | "credit", value: string) {
+    setLines((prev) =>
+      prev.map((l, i) =>
+        i === index
+          ? {
+              ...l,
+              debit: side === "debit" ? value : "",
+              credit: side === "credit" ? value : "",
+              foreign: l.foreign ? { ...l.foreign, side } : null,
+            }
+          : l
+      )
+    );
   }
 
   async function submit(post: boolean) {
@@ -109,12 +180,17 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
       reference: reference.trim() || null,
       post,
       lines: lines
-        .filter((l) => l.accountId && (l.debit.trim() || l.credit.trim()))
+        // A foreign amount without a rate has no sterling yet: send it, so it is refused rather than dropped.
+        .filter((l) => l.accountId && (l.debit.trim() || l.credit.trim() || l.foreign?.amount.trim()))
         .map((l) => ({
           accountId: l.accountId,
           description: l.description.trim() || null,
           debit: l.debit.trim() || null,
           credit: l.credit.trim() || null,
+          ...(l.foreign
+            ? { currency: l.foreign.currency, currencyAmount: l.foreign.amount.trim(), exchangeRate: l.foreign.rate.trim() }
+            : {}),
+          ...(l.connectedCompanyId ? { connectedCompanyId: l.connectedCompanyId } : {}),
         })),
     };
 
@@ -193,8 +269,8 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
         />
       </div>
 
-      <div className="border border-border rounded-xl overflow-hidden">
-        <table className="w-full text-sm">
+      <div className="border border-border rounded-xl overflow-x-auto">
+        <table className="w-full min-w-[40rem] text-sm">
           <thead className="bg-muted/40 border-b border-border">
             <tr>
               <th className="text-left px-3 py-2 text-xs font-medium text-muted-foreground">Account</th>
@@ -206,7 +282,8 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
           </thead>
           <tbody className="divide-y divide-border">
             {lines.map((line, i) => (
-              <tr key={i} className="align-top">
+              <Fragment key={i}>
+              <tr className="align-top">
                 <td className="px-3 py-2">
                   <Select
                     aria-label={`Account for line ${i + 1}`}
@@ -224,6 +301,21 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                       </optgroup>
                     ))}
                   </Select>
+                  {(perCompany(line) || line.connectedCompanyId) && (
+                    <Select
+                      aria-label={`Connected company for line ${i + 1}`}
+                      className="mt-1"
+                      value={line.connectedCompanyId}
+                      onChange={(e) => setLine(i, { connectedCompanyId: e.target.value })}
+                    >
+                      <option value="">{perCompany(line) ? "With which company?" : "No connected company"}</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   {lineProblems(i).map((p, n) => (
                     <p key={n} className="text-xs text-red-600 mt-1">
                       {p.message}
@@ -237,6 +329,25 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                     onChange={(e) => setLine(i, { description: e.target.value })}
                     maxLength={300}
                   />
+                  {!line.foreign && (
+                    <button
+                      type="button"
+                      aria-label={`Foreign currency for line ${i + 1}`}
+                      className="mt-1 text-xs text-muted-foreground hover:text-primary"
+                      onClick={() =>
+                        setLine(i, {
+                          foreign: {
+                            currency: FOREIGN_CURRENCIES[0],
+                            amount: "",
+                            rate: "",
+                            side: line.credit ? "credit" : "debit",
+                          },
+                        })
+                      }
+                    >
+                      Foreign currency…
+                    </button>
+                  )}
                 </td>
                 <td className="px-3 py-2">
                   <Input
@@ -244,7 +355,7 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                     inputMode="decimal"
                     className="text-right"
                     value={line.debit}
-                    onChange={(e) => setLine(i, { debit: e.target.value, credit: "" })}
+                    onChange={(e) => setSide(i, "debit", e.target.value)}
                   />
                 </td>
                 <td className="px-3 py-2">
@@ -253,7 +364,7 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                     inputMode="decimal"
                     className="text-right"
                     value={line.credit}
-                    onChange={(e) => setLine(i, { credit: e.target.value, debit: "" })}
+                    onChange={(e) => setSide(i, "credit", e.target.value)}
                   />
                 </td>
                 <td className="px-2 py-2">
@@ -269,6 +380,63 @@ export function JournalForm({ accounts, entry, onSaved, onCancel }: Props) {
                   )}
                 </td>
               </tr>
+              {line.foreign && (
+                <tr className="border-t-0">
+                  <td className="px-3 pb-3" colSpan={5}>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Select
+                        aria-label={`Currency for line ${i + 1}`}
+                        className="w-24"
+                        value={line.foreign.currency}
+                        // A rate typed for one currency means nothing in another.
+                        onChange={(e) => setForeign(i, { currency: e.target.value, rate: "" })}
+                      >
+                        {FOREIGN_CURRENCIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </Select>
+                      <Input
+                        aria-label={`Foreign amount for line ${i + 1}`}
+                        inputMode="decimal"
+                        className="w-36 text-right"
+                        placeholder="Amount"
+                        value={line.foreign.amount}
+                        onChange={(e) => setForeign(i, { amount: e.target.value })}
+                      />
+                      <span>at</span>
+                      <Input
+                        aria-label={`Exchange rate for line ${i + 1}`}
+                        inputMode="decimal"
+                        className="w-28 text-right"
+                        placeholder="Rate"
+                        value={line.foreign.rate}
+                        onChange={(e) => setForeign(i, { rate: e.target.value })}
+                      />
+                      <span>{line.foreign.currency} per £1, as a</span>
+                      <Select
+                        aria-label={`Side for line ${i + 1}`}
+                        className="w-24"
+                        value={line.foreign.side}
+                        onChange={(e) => setForeign(i, { side: e.target.value as ForeignValue["side"] })}
+                      >
+                        <option value="debit">debit</option>
+                        <option value="credit">credit</option>
+                      </Select>
+                      <button
+                        type="button"
+                        aria-label={`Sterling only for line ${i + 1}`}
+                        className="hover:text-primary"
+                        onClick={() => setLine(i, { foreign: null })}
+                      >
+                        Sterling only
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
           <tfoot className="bg-muted/30 border-t border-border">

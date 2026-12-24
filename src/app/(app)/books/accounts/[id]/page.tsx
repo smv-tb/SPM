@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { formatPence } from "@/lib/money";
+import { formatMoney, formatRate, toRate } from "@/lib/currency";
 import { formatDate } from "@/lib/utils";
 import { Topbar } from "@/components/layout/topbar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -74,6 +75,14 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
     const natural = pence * sign;
     return natural < 0 ? `(${formatPence(-natural)})` : formatPence(natural);
   };
+  // A foreign bank account's own balance, as its statement shows it, under the pounds.
+  const { foreign } = ledger;
+  const showOwn = (units: number | null) =>
+    foreign && units !== null ? (
+      <span className="block text-xs font-normal text-muted-foreground whitespace-nowrap">
+        {units * sign < 0 ? `(${formatMoney(Math.abs(units), foreign.currency)})` : formatMoney(Math.abs(units), foreign.currency)}
+      </span>
+    ) : null;
 
   return (
     <>
@@ -128,7 +137,7 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
         </Card>
 
         <Card>
-          <CardContent className="px-0 pb-0">
+          <CardContent className="px-0 pb-0 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="border-b border-border">
                 <tr>
@@ -147,7 +156,7 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
                       ? "Balance brought forward"
                       : `Opening balance${from ? ` at ${formatDate(ledgerDateKey(from))}` : ""}`}
                   </td>
-                  <td className="px-5 py-3 text-right tabular-nums font-medium">{show(ledger.pageOpeningBalance)}</td>
+                  <td className="px-5 py-3 text-right tabular-nums font-medium">{show(ledger.pageOpeningBalance)}{showOwn(foreign?.pageOpeningBalance ?? null)}</td>
                 </tr>
                 {ledger.rows.map((row) => (
                   <tr key={row.lineId} className="hover:bg-muted/20">
@@ -160,10 +169,16 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
                     <td className="px-3 py-3">
                       {row.memo}
                       {row.description && <span className="text-muted-foreground"> · {row.description}</span>}
+                      {row.currency && row.currencyAmount !== null && row.exchangeRate && (
+                        <span className="block text-xs text-muted-foreground tabular-nums">
+                          {formatMoney(Math.abs(row.currencyAmount), row.currency)} at{" "}
+                          {formatRate(toRate(row.exchangeRate), row.currency)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-right tabular-nums">{row.debit ? formatPence(row.debit) : ""}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{row.credit ? formatPence(row.credit) : ""}</td>
-                    <td className="px-5 py-3 text-right tabular-nums">{show(row.balance)}</td>
+                    <td className="px-5 py-3 text-right tabular-nums">{show(row.balance)}{showOwn(row.currencyBalance)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -172,7 +187,7 @@ export default async function AccountLedgerPage({ params, searchParams }: PagePr
                   <td className="px-5 py-3" colSpan={5}>
                     Closing balance
                   </td>
-                  <td className="px-5 py-3 text-right tabular-nums">{show(ledger.closingBalance)}</td>
+                  <td className="px-5 py-3 text-right tabular-nums">{show(ledger.closingBalance)}{showOwn(foreign?.closingBalance ?? null)}</td>
                 </tr>
               </tfoot>
             </table>

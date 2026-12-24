@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { FormLabel } from "@/components/ui/form-label";
-import { formatPence } from "@/lib/money";
+import { formatMoney } from "@/lib/currency";
 import { formatDate } from "@/lib/utils";
 import { downloadCSV } from "@/lib/export-csv";
 import {
+  bankReconciliationColumn,
   bankReconciliationCsv,
   bankReconciliationNote,
   bankReconciliationRows,
+  bankReconciliationSterling,
   bankReconciliationWarning,
   type BankReconciliationReport,
 } from "@/lib/accounting/bank-reconciliation-report";
@@ -115,7 +117,7 @@ export function ReportClient({ account, report, balance: initialBalance, problem
               : "bg-amber-50 border-amber-200 text-amber-800"
           }`}
         >
-          {bankReconciliationNote(report)}
+          {[bankReconciliationNote(report), bankReconciliationSterling(report)].filter(Boolean).join(" ")}
         </div>
         {warning && (
           <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">{warning}</div>
@@ -127,7 +129,7 @@ export function ReportClient({ account, report, balance: initialBalance, problem
               <thead className="text-xs uppercase tracking-wider text-muted-foreground">
                 <tr className="border-b border-border">
                   <th className="px-5 py-3 text-left font-semibold">Item</th>
-                  <th className="px-5 py-3 text-right font-semibold">{owed ? "Owed" : "Amount"}</th>
+                  <th className="px-5 py-3 text-right font-semibold">{bankReconciliationColumn(report, owed)}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -144,7 +146,7 @@ export function ReportClient({ account, report, balance: initialBalance, problem
                   >
                     <td className={`py-2 pr-5 ${row.kind === "detail" ? "pl-10" : "pl-5"}`}>{row.label}</td>
                     <td className="px-5 py-2 text-right tabular-nums whitespace-nowrap">
-                      {row.amounts[0] === null ? "" : formatPence(row.amounts[0])}
+                      {row.amounts[0] === null ? "" : formatMoney(row.amounts[0], report.currency)}
                     </td>
                   </tr>
                 ))}

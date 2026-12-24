@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normaliseIp, parseTrustedProxies, resolveClientIp } from "../../../trusted-proxy.mjs";
+import { normaliseIp, parseTrustedProxies, requestPathname, resolveClientIp } from "../../../trusted-proxy.mjs";
 
 const PROXY = "192.168.1.20";
 const trusted = parseTrustedProxies(` ${PROXY} , 10.0.0.5 `);
@@ -42,5 +42,26 @@ describe("normaliseIp", () => {
   it("leaves real IPv6 addresses alone", () => {
     expect(normaliseIp("::1")).toBe("::1");
     expect(normaliseIp("2001:db8::1")).toBe("2001:db8::1");
+  });
+});
+
+describe("requestPathname (pentest PT-01)", () => {
+  it("returns the path for a normal request", () => {
+    expect(requestPathname("/_next/static/chunk.js")).toBe("/_next/static/chunk.js");
+    expect(requestPathname("/api/health")).toBe("/api/health");
+  });
+
+  it("drops the query string and fragment", () => {
+    expect(requestPathname("/_next/static/x.js?v=2")).toBe("/_next/static/x.js");
+    expect(requestPathname("/page?a=%&b=1#frag")).toBe("/page");
+  });
+
+  it("never throws on a malformed target that crashed url.parse", () => {
+    // These are the shapes that made `url.parse(url, true)` throw URIError and
+    // took the proxy down. They must come back as a plain (non-matching) string.
+    for (const url of ["//%ff@h/", "http://%zz@h/", "/%", "/%zz", "//\x00", "http://[", undefined, ""]) {
+      expect(() => requestPathname(url)).not.toThrow();
+      expect(requestPathname(url).startsWith("/_next/static/")).toBe(false);
+    }
   });
 });

@@ -13,11 +13,15 @@ import { FormLabel } from "@/components/ui/form-label";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { clientFetch } from "@/lib/client-fetch";
+import { BASE_CURRENCY, CURRENCY_LABEL, FOREIGN_CURRENCIES, formatMoney } from "@/lib/currency";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
 import type { SerializedBankAccount } from "@/lib/accounting/serialize";
 import type { BankAccountOption } from "@/lib/accounting/bank-accounts";
 import { CreditCard, Landmark, Plus } from "lucide-react";
+
+/** The name first offered for a bank account. */
+const UK_NAME = "Lloyds business account";
 
 type Kind = "BANK" | "CREDIT_CARD";
 
@@ -28,26 +32,33 @@ interface Props {
   /** 20xx ledger accounts with no credit card yet. */
   cardLedgerAccounts: BankAccountOption[];
   canSetUp: boolean;
+  /** Something is held or owed in another currency. */
+  hasForeign: boolean;
 }
 
-export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccounts, canSetUp }: Props) {
+export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccounts, canSetUp, hasForeign }: Props) {
   const router = useRouter();
   const [adding, setAdding] = useState<Kind | null>(null);
   const [name, setName] = useState("");
   const [ledgerAccountId, setLedgerAccountId] = useState("");
+  const [currency, setCurrency] = useState<string>(BASE_CURRENCY);
+  const [bankName, setBankName] = useState("");
   const [sortCode, setSortCode] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [cardLastFour, setCardLastFour] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const foreign = adding === "BANK" && currency !== BASE_CURRENCY;
   const canAddBank = canSetUp && ledgerAccounts.length > 0;
   const canAddCard = canSetUp && cardLedgerAccounts.length > 0;
   const options = adding === "CREDIT_CARD" ? cardLedgerAccounts : ledgerAccounts;
 
   function start(kind: Kind) {
-    setName(kind === "CREDIT_CARD" ? "Company credit card" : "Lloyds business account");
+    setName(kind === "CREDIT_CARD" ? "Company credit card" : UK_NAME);
     setLedgerAccountId((kind === "CREDIT_CARD" ? cardLedgerAccounts : ledgerAccounts)[0]?.id ?? "");
+    setCurrency(BASE_CURRENCY);
+    setBankName("");
     setSortCode("");
     setAccountNumber("");
     setCardLastFour("");
@@ -63,7 +74,9 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
       body: JSON.stringify(
         adding === "CREDIT_CARD"
           ? { kind: "CREDIT_CARD", name, ledgerAccountId, cardLastFour }
-          : { name, ledgerAccountId, sortCode, accountNumber }
+          : foreign
+            ? { name, ledgerAccountId, currency, bankName, accountNumber }
+            : { name, ledgerAccountId, sortCode, accountNumber }
       ),
     });
     setBusy(false);
@@ -125,7 +138,7 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
             {accounts.map((a) => {
               // A card's balance is held negative while money is owed; shown as what is owed.
               const isCard = a.kind === "CREDIT_CARD";
-              const shown = (pence: number) => formatPence(isCard && pence !== 0 ? -pence : pence);
+              const shown = (pence: number) => formatMoney(isCard && pence !== 0 ? -pence : pence, a.currency);
               return (
               <Link key={a.id} href={`/books/bank/${a.id}`}>
                 <Card className="hover:border-primary transition-colors">
@@ -159,6 +172,9 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
                           {isCard ? "Owed (books)" : "Books"}
                         </p>
                         <p className="tabular-nums font-medium">{shown(a.booksBalance ?? 0)}</p>
+                        {a.currency !== BASE_CURRENCY && (
+                          <p className="text-xs text-muted-foreground">{formatPence(a.booksSterling ?? 0)}</p>
+                        )}
                       </div>
                       <div>
                         <p className="text-xs uppercase tracking-wider text-muted-foreground">To reconcile</p>
@@ -172,10 +188,19 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
             })}
           </div>
         )}
+        {hasForeign && (
+          <p className="text-sm text-muted-foreground">
+            At a period end, money held or owed in other currencies is brought to that day&apos;s rate:{" "}
+            <Link href="/books/bank/revaluation" className="text-primary hover:underline">
+              restate foreign balances
+            </Link>
+            .
+          </p>
+        )}
       </main>
 
       <Dialog open={adding !== null} onOpenChange={(open) => !open && setAdding(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{adding === "CREDIT_CARD" ? "Add a company credit card" : "Add a bank account"}</DialogTitle>
           </DialogHeader>
@@ -214,24 +239,55 @@ export function BankAccountsClient({ accounts, ledgerAccounts, cardLedgerAccount
               </>
             ) : (
               <>
+                <div>
+                  <FormLabel htmlFor="bank-currency">Currency</FormLabel>
+                  <Select
+                    id="bank-currency"
+                    value={currency}
+                    onChange={(e) => {
+                      setCurrency(e.target.value);
+                      setAccountNumber("");
+                      // The name offered is the UK bank's: not this account's.
+                      if (e.target.value !== BASE_CURRENCY && name === UK_NAME) setName("");
+                    }}
+                  >
+                    <option value={BASE_CURRENCY}>Pounds sterling (GBP)</option>
+                    {FOREIGN_CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {CURRENCY_LABEL[c]} ({c})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
+                  {foreign ? (
+                    <div>
+                      <FormLabel htmlFor="bank-bank-name">Bank</FormLabel>
+                      <Input id="bank-bank-name" maxLength={100} value={bankName} onChange={(e) => setBankName(e.target.value)} />
+                    </div>
+                  ) : (
+                    <div>
+                      <FormLabel htmlFor="bank-sort-code">Sort code</FormLabel>
+                      <Input id="bank-sort-code" placeholder="30-99-50" value={sortCode} onChange={(e) => setSortCode(e.target.value)} />
+                    </div>
+                  )}
                   <div>
-                    <FormLabel htmlFor="bank-sort-code">Sort code</FormLabel>
-                    <Input id="bank-sort-code" placeholder="30-99-50" value={sortCode} onChange={(e) => setSortCode(e.target.value)} />
-                  </div>
-                  <div>
-                    <FormLabel htmlFor="bank-account-number">Account number</FormLabel>
+                    <FormLabel htmlFor="bank-account-number">
+                      {foreign && currency !== "NGN" ? "IBAN or account number" : "Account number"}
+                    </FormLabel>
                     <Input
                       id="bank-account-number"
-                      inputMode="numeric"
-                      maxLength={8}
+                      inputMode={foreign && currency !== "NGN" ? "text" : "numeric"}
+                      maxLength={!foreign ? 8 : currency === "NGN" ? 10 : 42}
                       value={accountNumber}
                       onChange={(e) => setAccountNumber(e.target.value)}
                     />
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Every statement line is checked against these, so a file for another account is refused.
+                  {foreign
+                    ? `Statements, balances and matching are in ${currency}; the accounts stay in pounds. The currency cannot be changed later, and the account needs a 12xx ledger account of its own.`
+                    : "Every statement line is checked against these, so a file for another account is refused."}
                 </p>
               </>
             )}

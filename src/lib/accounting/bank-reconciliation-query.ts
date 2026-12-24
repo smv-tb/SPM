@@ -1,8 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { sumPence, toPence, type Pence } from "@/lib/money";
 import { SYSTEM_ACCOUNT_CODES } from "./chart";
+import { BASE_CURRENCY, stripCurrency } from "@/lib/currency";
 import { ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
+import { amountIn } from "./foreign";
 import { buildBankReconciliation, type BankReconciliationReport } from "./bank-reconciliation-report";
 
 type Reader = Pick<Prisma.TransactionClient, "bankAccount" | "statementLine" | "journalLine">;
@@ -11,7 +13,8 @@ type Reader = Pick<Prisma.TransactionClient, "bankAccount" | "statementLine" | "
  * One bank account's (or card's) reconciliation as at a date. `enteredBalance`
  * is the balance printed on a statement whose file carries none, with the
  * ledger's sign (negative while a card is owed on); it is used only when the
- * imported lines have no balance, and nothing is stored.
+ * imported lines have no balance, and nothing is stored. Every amount is in the
+ * account's own currency.
  */
 export async function loadBankReconciliation(
   db: Reader,
@@ -21,10 +24,11 @@ export async function loadBankReconciliation(
 ): Promise<BankReconciliationReport> {
   const account = await db.bankAccount.findUnique({
     where: { id: bankAccountId },
-    select: { id: true, ledgerAccountId: true },
+    select: { id: true, ledgerAccountId: true, currency: true },
   });
   if (!account) throw new AccountingError("NOT_FOUND", "Bank account not found", 404);
 
+  const { currency } = account;
   const upTo = { lte: asAt };
   const after = { gt: asAt };
   const oldestFirst = [{ date: "asc" as const }, { sequence: "asc" as const }];
@@ -45,7 +49,7 @@ export async function loadBankReconciliation(
   const [ledger, movement, first, last, balanced, later, books, statement] = await Promise.all([
     db.journalLine.aggregate({
       where: { accountId: account.ledgerAccountId, entry: { status: "POSTED", date: upTo } },
-      _sum: { debit: true, credit: true },
+      _sum: { debit: true, credit: true, currencyAmount: true },
     }),
     db.statementLine.aggregate({ where: { bankAccountId, date: upTo }, _sum: { amount: true } }),
     db.statementLine.findFirst({ where: { bankAccountId, date: upTo }, orderBy: oldestFirst, select: { date: true } }),
@@ -64,12 +68,15 @@ export async function loadBankReconciliation(
       where: {
         accountId: account.ledgerAccountId,
         entry: { status: "POSTED", date: upTo },
+        // A revaluation moves sterling only: nothing for the bank to show.
+        ...(currency === BASE_CURRENCY ? {} : { currencyAmount: { not: 0 } }),
         OR: [{ reconciled: null }, { reconciled: { is: { reconciliation: completedLater } } }],
       },
       select: {
         id: true,
         debit: true,
         credit: true,
+        currencyAmount: true,
         reconciled: { select: { reconciliation: matchDates } },
         entry: {
           select: {
@@ -118,9 +125,12 @@ export async function loadBankReconciliation(
     return dates[dates.length - 1] ?? null;
   };
 
+  const totals = { debit: ledger._sum.debit ?? 0, credit: ledger._sum.credit ?? 0, currencyAmount: ledger._sum.currencyAmount };
   return buildBankReconciliation({
     asAt: ledgerDateKey(asAt),
-    booksBalance: toPence(ledger._sum.debit ?? 0) - toPence(ledger._sum.credit ?? 0),
+    currency,
+    booksBalance: amountIn(totals, currency),
+    booksSterling: amountIn(totals, BASE_CURRENCY),
     statementBalance: printed ?? enteredBalance,
     balanceSource: printed !== null ? "STATEMENT" : enteredBalance !== null ? "ENTERED" : null,
     statementMovement: toPence(movement._sum.amount ?? 0),
@@ -132,7 +142,7 @@ export async function loadBankReconciliation(
       entryId: l.entry.id,
       number: l.entry.number,
       date: ledgerDateKey(l.entry.date),
-      amount: toPence(l.debit) - toPence(l.credit),
+      amount: amountIn(l, currency),
       label: l.entry.memo,
       pairedEntryId: l.entry.reversesId ?? l.entry.reversedBy?.id ?? null,
       opening: l.entry.sourceType === "OPENING_BALANCE" || l.entry.lines.length > 0,
@@ -152,8 +162,12 @@ export async function loadBankReconciliation(
  * The statement balance asked for in a URL, as people read it ("owed" on a
  * card), turned to the ledger's sign. Blank is none; anything else must be money.
  */
-export function enteredBalance(value: string | null | undefined, owed: boolean): Pence | null {
-  const text = value?.trim().replace(/[£,]/g, "") ?? "";
+export function enteredBalance(
+  value: string | null | undefined,
+  owed: boolean,
+  currency: string = BASE_CURRENCY
+): Pence | null {
+  const text = stripCurrency(value ?? "", currency).replace(/,/g, "");
   if (text === "") return null;
   if (!/^-?\d{1,12}(\.\d{1,2})?$/.test(text)) {
     throw new AccountingError("INVALID_AMOUNT", "The statement balance must be an amount of money", 400);

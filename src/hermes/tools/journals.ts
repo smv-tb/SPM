@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { currentPrincipal, hermesActor } from "@/lib/hermes-principal";
 import { SCOPE_MISSING_CODE } from "../scopes";
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from "@/lib/constants";
+import { FOREIGN_CURRENCIES } from "@/lib/currency";
 import { toLedgerDate } from "@/lib/accounting/dates";
 import { AccountingError } from "@/lib/accounting/errors";
 import { toLineDrafts } from "@/lib/accounting/input";
@@ -22,7 +23,7 @@ import { BOOKS_WRITES_DISABLED_CODE, BOOKS_WRITES_DISABLED_MESSAGE, booksWritesA
 const entryInclude = {
   lines: {
     orderBy: { lineNumber: "asc" },
-    include: { account: { select: { code: true, name: true } } },
+    include: { account: { select: { code: true, name: true } }, connectedCompany: { select: { name: true } } },
   },
   reversedBy: { select: { id: true, number: true } },
 } satisfies Prisma.JournalEntryInclude;
@@ -108,7 +109,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_create", defineTool(
-    "Create a manual journal in the general ledger (the same as POST /api/books/journals). By default it is saved as a DRAFT, which may be unbalanced and can still be posted later with journal_post; pass post: true to post it at once. Posting needs at least two lines, debits equal to credits, live accounts and a date after the lock date; it allocates the next journal number and makes the entry permanent — a posted journal cannot be edited or deleted, only reversed in the app. Each line has exactly one of debit or credit, in pounds (\"125.50\" or 125.5 — no currency signs or thousands separators). Do not use this for money that belongs on a customer's or supplier's account (use invoices, bills and their payments) or for a bank statement line (use reconciliation_create_and_reconcile, which posts and matches in one step). A broken rule is returned as { error, code, problems }, each problem naming its line. Returns the journal with its lines and totals; amounts in the result are integer pence (12000 is £120.00), as in the web API.",
+    "Create a manual journal in the general ledger (the same as POST /api/books/journals). By default it is saved as a DRAFT, which may be unbalanced and can still be posted later with journal_post; pass post: true to post it at once. Posting needs at least two lines, debits equal to credits, live accounts and a date after the lock date; it allocates the next journal number and makes the entry permanent — a posted journal cannot be edited or deleted, only reversed in the app. Each line has exactly one of debit or credit, in pounds (\"125.50\" or 125.5 — no currency signs or thousands separators). Do not use this for money that belongs on a customer's or supplier's account (use invoices, bills and their payments) or for a bank statement line (use reconciliation_create_and_reconcile, which posts and matches in one step). A broken rule is returned as { error, code, problems }, each problem naming its line. Returns the journal with its lines and totals; debit, credit and totals in the result are integer pence (12000 is £120.00), as in the web API; currencyAmount is in integer hundredths of its own currency, never pence.",
     {
       type: "object",
       properties: {
@@ -127,10 +128,14 @@ export function registerJournalTools(
               accountCode: { type: "string", description: "Four-digit account code, e.g. \"7900\", instead of accountId" },
               debit: { type: ["string", "number"], description: "Amount in pounds; leave out on a credit line" },
               credit: { type: ["string", "number"], description: "Amount in pounds; leave out on a debit line" },
+              currency: { type: "string", enum: [...FOREIGN_CURRENCIES], description: "Only when the money moved in another currency. debit/credit stay in pounds; give currencyAmount and exchangeRate too" },
+              currencyAmount: { type: ["string", "number"], description: "The amount in that currency, without a sign" },
+              exchangeRate: { type: ["string", "number"], description: "Foreign units per £1, e.g. 2000. The pounds must equal currencyAmount ÷ exchangeRate to within a penny" },
               description: { type: "string" },
               projectId: { type: "string", description: "Optional tracking dimension" },
               phaseId: { type: "string", description: "Optional tracking dimension" },
               milestoneId: { type: "string", description: "Optional tracking dimension" },
+              connectedCompanyId: { type: "string", description: "The connected company (subsidiary, parent or one with the same owner) the line is with, from `connectedCompanies` in reconciliation_view. Required on the accounts kept company by company: investments in, owed by and owed to connected companies" },
             },
           },
         },
@@ -185,7 +190,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_get", defineTool(
-    "One journal with its lines, accounts and totals. Amounts are integer pence (12000 is £120.00).",
+    "One journal with its lines, accounts and totals. Amounts are integer pence (12000 is £120.00), except currencyAmount on a line whose money moved in another currency: integer hundredths of its `currency`, never pence.",
     {
       type: "object",
       properties: { id: { type: "string" } },
@@ -199,7 +204,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_list", defineTool(
-    `Journals, newest first by ledger date, with their lines (amounts in integer pence). Filter by status (DRAFT or POSTED), a date range and an account. Returns { entries, nextCursor, hasMore }; pass nextCursor as cursor for the next page (default ${DEFAULT_PAGE_LIMIT} per page, at most ${MAX_PAGE_LIMIT}).`,
+    `Journals, newest first by ledger date, with their lines (amounts in integer pence, except currencyAmount: integer hundredths of the line's own \`currency\`). Filter by status (DRAFT or POSTED), a date range and an account. Returns { entries, nextCursor, hasMore }; pass nextCursor as cursor for the next page (default ${DEFAULT_PAGE_LIMIT} per page, at most ${MAX_PAGE_LIMIT}).`,
     {
       type: "object",
       properties: {

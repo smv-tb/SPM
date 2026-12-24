@@ -12,9 +12,10 @@ import { Select } from "@/components/ui/select-native";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { JournalForm, type BooksAccount } from "@/components/books/JournalForm";
+import { PersonalCostForm } from "@/components/books/PersonalCostForm";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
-import { BookOpen, Plus } from "lucide-react";
+import { BookOpen, Plus, Wallet } from "lucide-react";
 
 export interface JournalRow {
   id: string;
@@ -30,14 +31,17 @@ export interface JournalRow {
 interface Props {
   initialEntries: JournalRow[];
   accounts: BooksAccount[];
+  companies: { id: string; name: string }[];
   canPost: boolean;
   filters: { status: string; from: string; to: string };
   pagination: { page: number; pageSize: number; total: number };
 }
 
-export function JournalsClient({ initialEntries, accounts, canPost, filters, pagination }: Props) {
+export function JournalsClient({ initialEntries, accounts, companies, canPost, filters, pagination }: Props) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
+  const [paidPersonally, setPaidPersonally] = useState(false);
+  const [receiptWarning, setReceiptWarning] = useState<{ journalId: string; text: string } | null>(null);
   const [status, setStatus] = useState(filters.status);
   const [from, setFrom] = useState(filters.from);
   const [to, setTo] = useState(filters.to);
@@ -77,14 +81,27 @@ export function JournalsClient({ initialEntries, accounts, canPost, filters, pag
         ]}
         actions={
           canPost ? (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              <Plus className="w-3.5 h-3.5" /> New journal
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => setPaidPersonally(true)}>
+                <Wallet className="w-3.5 h-3.5" /> Paid personally
+              </Button>
+              <Button size="sm" onClick={() => setCreating(true)}>
+                <Plus className="w-3.5 h-3.5" /> New journal
+              </Button>
+            </div>
           ) : null
         }
       />
 
       <main className="flex-1 overflow-auto p-6 space-y-5">
+        {receiptWarning && (
+          <p role="alert" className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800">
+            The cost was posted, but its receipt was not attached: {receiptWarning.text}.{" "}
+            <Link href={`/books/journals/${receiptWarning.journalId}`} className="underline">
+              Attach it on the journal
+            </Link>
+          </p>
+        )}
         <Card>
           <CardContent className="p-4 flex flex-wrap items-end gap-3">
             <div>
@@ -228,13 +245,32 @@ export function JournalsClient({ initialEntries, accounts, canPost, filters, pag
         </Card>
       </main>
 
+      <Dialog open={paidPersonally} onOpenChange={setPaidPersonally}>
+        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Cost paid personally</DialogTitle>
+          </DialogHeader>
+          <PersonalCostForm
+            accounts={accounts}
+            onCancel={() => setPaidPersonally(false)}
+            onPosted={(journalId, warning) => {
+              setPaidPersonally(false);
+              setReceiptWarning(warning ? { journalId, text: warning } : null);
+              if (warning) router.refresh();
+              else router.push(`/books/journals/${journalId}`);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent className="max-w-4xl">
+        <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New journal</DialogTitle>
           </DialogHeader>
           <JournalForm
             accounts={accounts}
+            companies={companies}
             onCancel={() => setCreating(false)}
             onSaved={() => {
               setCreating(false);

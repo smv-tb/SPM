@@ -1,8 +1,9 @@
 import { MoneyError, toPence } from "@/lib/money";
+import { toRate } from "@/lib/currency";
 import type { BillLineRequest, InvoiceLineRequest, JournalLineInput } from "@/schemas/books";
 import type { BillLineInput } from "./bill";
 import { AccountingError, type JournalProblem, type RuleProblem } from "./errors";
-import type { JournalLineDraft } from "./journal";
+import type { ForeignAmount, JournalLineDraft } from "./journal";
 import type { InvoiceLineInput } from "./invoice";
 import { toMilli } from "./sales";
 import { normaliseVatCode } from "./vat-codes";
@@ -33,14 +34,20 @@ export function toLineDrafts(lines: JournalLineInput[]): JournalLineDraft[] {
       }
     };
 
+    const debit = parse(line.debit);
+    const credit = parse(line.credit);
+    const foreign = foreignAmount(line, credit > 0 ? -1 : 1, (problem) => problems.push({ ...problem, line: i + 1 }));
+
     return {
       accountId: line.accountId,
-      debit: parse(line.debit),
-      credit: parse(line.credit),
+      debit,
+      credit,
+      ...(foreign ? { foreign } : {}),
       description: line.description ?? null,
       projectId: line.projectId ?? null,
       phaseId: line.phaseId ?? null,
       milestoneId: line.milestoneId ?? null,
+      ...(line.connectedCompanyId ? { connectedCompanyId: line.connectedCompanyId } : {}),
     };
   });
 
@@ -48,6 +55,34 @@ export function toLineDrafts(lines: JournalLineInput[]): JournalLineDraft[] {
     throw new AccountingError("INVALID_JOURNAL", "Journal has invalid amounts", 422, problems);
   }
   return drafts;
+}
+
+/** The foreign side of a line, or null. Currency, amount and rate come together or not at all. */
+function foreignAmount(
+  line: JournalLineInput,
+  sign: 1 | -1,
+  report: (problem: Omit<JournalProblem, "line">) => void
+): ForeignAmount | null {
+  const blank = (value: unknown) => value == null || String(value).trim() === "";
+  if (!line.currency && blank(line.currencyAmount) && blank(line.exchangeRate)) return null;
+  if (!line.currency || blank(line.currencyAmount) || blank(line.exchangeRate)) {
+    report({ code: "INVALID_RATE", message: "A foreign amount needs its currency, its amount and the exchange rate" });
+    return null;
+  }
+  let amount = 0;
+  let rate = 0;
+  try {
+    amount = toPence(line.currencyAmount!);
+    if (amount < 0) report({ code: "NEGATIVE_AMOUNT", message: "Give the foreign amount without a minus sign" });
+  } catch (error) {
+    report({ code: "INVALID_AMOUNT", message: error instanceof MoneyError ? error.message : "Invalid amount" });
+  }
+  try {
+    rate = toRate(line.exchangeRate!);
+  } catch (error) {
+    report({ code: "INVALID_RATE", message: error instanceof MoneyError ? error.message : "Invalid exchange rate" });
+  }
+  return { currency: line.currency, amount: sign * amount, rate };
 }
 
 /**
@@ -166,6 +201,19 @@ export function parseAmount(value: string | number, field = "Amount"): number {
     throw new AccountingError(
       "INVALID_AMOUNT",
       `${field}: ${error instanceof MoneyError ? error.message : "not a valid amount"}`,
+      422
+    );
+  }
+}
+
+/** One submitted exchange rate, strictly: a bad value is a 422 saying why. */
+export function parseRate(value: string | number): number {
+  try {
+    return toRate(value);
+  } catch (error) {
+    throw new AccountingError(
+      "INVALID_RATE",
+      error instanceof MoneyError ? error.message : "Not a valid exchange rate",
       422
     );
   }

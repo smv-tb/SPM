@@ -33,6 +33,12 @@ export const sealNumber = (plain: string, context: string, ring?: Keyring): stri
 export const maskNumber = (plain: string | null | undefined): string | null =>
   plain ? `••••${plain.slice(-4)}` : null;
 
+/**
+ * What stands beside the number in the index: the sort code, or for a foreign
+ * account, which has none, its currency.
+ */
+export const numberScope = (row: { sortCode: string | null; currency: string }): string => row.sortCode ?? row.currency;
+
 const indexValue = (sortCode: string, number: string) => `${sortCode}:${number}`;
 
 /** The index to store for a bank account. */
@@ -57,21 +63,21 @@ export function duplicateWhere(sortCode: string, number: string, ring: Keyring =
  * A bank account as the audit log may see it: the number masked and a keyed
  * reference so a change to the *first* digits still shows as a change.
  */
-export function auditableBankAccount<T extends { id: string; sortCode: string | null; accountNumber: string | null }>(
+export function auditableBankAccount<T extends { id: string; sortCode: string | null; accountNumber: string | null; currency: string }>(
   row: T,
   ring?: Keyring
 ): Omit<T, "accountNumber" | "accountNumberIdx"> & { accountNumber: string | null; numberRef: string | null } {
   const { accountNumber, ...rest } = row as T & { accountNumberIdx?: unknown };
   delete (rest as { accountNumberIdx?: unknown }).accountNumberIdx;
   // A credit card has neither; its last four digits are already all we hold.
-  if (accountNumber === null || row.sortCode === null) {
+  if (accountNumber === null) {
     return { ...(rest as Omit<T, "accountNumber" | "accountNumberIdx">), accountNumber: null, numberRef: null };
   }
   const plain = openNumber(accountNumber, bankAccountNumberContext(row.id), ring);
   return {
     ...(rest as Omit<T, "accountNumber" | "accountNumberIdx">),
     accountNumber: maskNumber(plain),
-    numberRef: bankAccountIndex(row.sortCode, plain, ring).slice(0, 24),
+    numberRef: bankAccountIndex(numberScope(row), plain, ring).slice(0, 24),
   };
 }
 

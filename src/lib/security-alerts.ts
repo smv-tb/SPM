@@ -29,7 +29,8 @@ export type SecurityEvent =
   | "api_token.created"    // a Hermes token was issued (what it may do is in the summary)
   | "api_token.revoked"    // a Hermes token was switched off
   | "auth.lockout"         // an account locked after repeated failures
-  | "auth.admin_new_ip";   // an admin signed in from an address never seen before
+  | "auth.admin_new_ip"    // an admin signed in from an address never seen before
+  | "hermes.user_changed"; // the Hermes agent created, changed or deleted a user
 
 export type Severity = "info" | "warning" | "critical";
 
@@ -54,6 +55,7 @@ const SEVERITY: Record<SecurityEvent, Severity> = {
   "api_token.revoked": "info",
   "auth.lockout": "warning",
   "auth.admin_new_ip": "warning",
+  "hermes.user_changed": "warning",
 };
 
 export const SIGNATURE_HEADER = "x-smartvie-signature";

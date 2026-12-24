@@ -67,10 +67,11 @@ export function assertTransition(from: BillStatus, to: BillStatus): void {
 /**
  * What a bill line may debit: any expense, or an asset bought on credit —
  * fixed assets, prepayments, other debtors. Never trade debtors (customers
- * go through invoices) or a 12xx bank account (money moving is a payment, not
- * a bill). The `bill_lines_account_guard` trigger applies the same test.
+ * go through invoices), a 12xx bank account (money moving is a payment, not a
+ * bill) or an account kept for connected companies (loans and shares). The `bill_lines_account_guard` trigger applies the same test.
  */
-export function isBillAccount(account: { code: string; type: string }): boolean {
+export function isBillAccount(account: { code: string; type: string; connectedRole?: string | null }): boolean {
+  if (account.connectedRole) return false;
   if (account.type === "EXPENSE") return true;
   if (account.type !== "ASSET") return false;
   return account.code !== SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS && !account.code.startsWith("12");

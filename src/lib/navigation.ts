@@ -138,7 +138,10 @@ export const NAV_GROUPS: NavGroup[] = [
     ledger: true,
     areaLabel: "Company",
     prefixes: ["/company"],
-    items: [{ id: "shares", label: "Share register", href: "/company/shares", keywords: "shareholders members allotment" }],
+    items: [
+      { id: "shares", label: "Share register", href: "/company/shares", keywords: "shareholders members allotment" },
+      { id: "connected", label: "Connected companies", href: "/company/connected", keywords: "subsidiary parent group loan investment" },
+    ],
   },
 ];
 

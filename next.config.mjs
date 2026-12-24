@@ -73,6 +73,10 @@ const nextConfig = {
         source: "/api/books/journals/:id/attachments/:attachmentId",
         headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; sandbox" }],
       },
+      {
+        source: "/api/company/connected-companies/:id/documents/:documentId",
+        headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; sandbox" }],
+      },
     ];
   },
 };

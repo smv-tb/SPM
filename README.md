@@ -4,7 +4,7 @@ A self-hosted web application for running a small organisation's projects **and*
 
 Most small teams juggle a task tracker, a funding spreadsheet and a separate accounting tool, and the three never quite agree. Smartvie PM keeps them in a single system so that spend recorded against a task, a funding award and an invoice are the same numbers everywhere.
 
-> **Status: under active development.** It is used in production by its authors but is not yet packaged for general use. Expect rough edges, breaking changes and gaps in the documentation. Releases are tagged (`v0.2.0` is the latest), and what changed in each is shown to users inside the app.
+> **Status: under active development.** It is used in production by its authors but is not yet packaged for general use. Expect rough edges, breaking changes and gaps in the documentation. Releases are tagged and published on GitHub, and what changed in each is shown to users inside the app.
 
 ## Disclaimer
 
@@ -119,7 +119,7 @@ yarn test:db      # database rules and services, against a throwaway PostgreSQL 
 yarn test:e2e     # browser tests (Playwright)
 yarn build        # production build (standalone output)
 yarn hermes       # the AI-agent server over stdio, for local debugging
-yarn release x.y.z  # bump the version and tag it (add the notes to src/lib/releases.ts first)
+yarn release x.y.z  # tag the version (add the notes to src/lib/releases.ts first)
 ```
 
 `yarn test:db` needs the PostgreSQL server binaries on your machine and never touches the database in `.env`.

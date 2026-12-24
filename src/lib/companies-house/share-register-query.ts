@@ -7,7 +7,8 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /**
  * The register of members and the statement of capital at a date, both replayed from
  * the events, so they cannot disagree. Pence are integers (aggregates rounded to
- * pence here, and only here); nominal per share is a decimal string.
+ * pence here, and only here); nominal per share is a decimal string, the one in force
+ * at the date.
  */
 export async function loadShareRegister(db: Db, asAt: string) {
   const [classes, members, rows] = await Promise.all([
@@ -29,7 +30,7 @@ export async function loadShareRegister(db: Db, asAt: string) {
       classes: statement.rows.map((r) => ({
         classId: r.classId,
         name: classById.get(r.classId)!.name,
-        nominalPerShare: formatMicro(info.get(r.classId)!.nominalMicro),
+        nominalPerShare: formatMicro(r.nominalPerShareMicro),
         shares: r.shares,
         aggregateNominalPence: Number(r.nominalPence),
         aggregateUnpaidPence: Number(r.unpaidPence),

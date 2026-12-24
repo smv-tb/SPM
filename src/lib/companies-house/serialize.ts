@@ -37,6 +37,9 @@ export const serializeShareEvent = (e: {
   fromMemberId: string | null;
   toMemberId: string | null;
   shares: number;
+  sharesBefore: number | null;
+  nominalBefore: Prisma.Decimal | null;
+  nominalAfter: Prisma.Decimal | null;
   pricePerShare: Prisma.Decimal | null;
   unpaidPerShare: Prisma.Decimal | null;
   consideration: string | null;
@@ -52,7 +55,11 @@ export const serializeShareEvent = (e: {
   memberId: e.memberId,
   fromMemberId: e.fromMemberId,
   toMemberId: e.toMemberId,
+  /** SUBDIVISION: the number in issue afterwards. */
   shares: e.shares,
+  sharesBefore: e.sharesBefore,
+  nominalBefore: e.nominalBefore?.toFixed() ?? null,
+  nominalAfter: e.nominalAfter?.toFixed() ?? null,
   pricePerShare: e.pricePerShare?.toFixed() ?? null,
   unpaidPerShare: e.unpaidPerShare?.toFixed() ?? null,
   consideration: e.consideration,

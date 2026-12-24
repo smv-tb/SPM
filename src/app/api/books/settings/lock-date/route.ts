@@ -18,8 +18,12 @@ import { lockDateSchema } from "@/schemas/books";
  * `books:reopen` and a written reason, both recorded in the audit log.
  */
 export const PUT = withErrorHandler(async (req: NextRequest) => {
-  const body = await req.json();
-  const validation = lockDateSchema.safeParse(body);
+  // Authenticated before the body is read or the settings row looked at (pentest PT-05):
+  // every change needs books:close, which everyone with books:reopen also has.
+  let guard = await requireBooks(req, "books:close");
+  if (!guard.ok) return guard.response;
+
+  const validation = lockDateSchema.safeParse(await req.json().catch(() => null));
   if (!validation.success) return invalidRequest(validation.error.flatten());
   const { lockDate, reason } = validation.data;
 
@@ -29,8 +33,10 @@ export const PUT = withErrorHandler(async (req: NextRequest) => {
     current?.lockDate != null &&
     (next === null || ledgerDateKey(next) < ledgerDateKey(current.lockDate));
 
-  const guard = await requireBooks(req, isReopening ? "books:reopen" : "books:close", { stepUp: isReopening });
-  if (!guard.ok) return guard.response;
+  if (isReopening) {
+    guard = await requireBooks(req, "books:reopen", { stepUp: true });
+    if (!guard.ok) return guard.response;
+  }
 
   if (isReopening && !reason?.trim()) {
     throw new AccountingError("REASON_REQUIRED", "Re-opening a locked period needs a reason", 422);

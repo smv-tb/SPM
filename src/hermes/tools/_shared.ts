@@ -10,10 +10,10 @@ export function parsePagination(args: Record<string, unknown> | undefined): {
   cursor?: { id: string };
   skip?: number;
 } {
-  const limit = Math.min(
-    parseInt(String(args?.limit ?? DEFAULT_PAGE_LIMIT)),
-    MAX_PAGE_LIMIT
-  );
+  // A non-number or a negative limit would reach Prisma as NaN or a negative
+  // `take` (which pages backwards); fall back to the default instead.
+  const requested = Math.floor(Number(args?.limit ?? DEFAULT_PAGE_LIMIT));
+  const limit = Math.min(Number.isFinite(requested) && requested >= 1 ? requested : DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT);
   const cursor = args?.cursor ? String(args.cursor) : undefined;
   return {
     take: limit + 1,

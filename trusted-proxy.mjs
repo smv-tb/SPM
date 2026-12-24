@@ -21,6 +21,19 @@ export function normaliseIp(address) {
   return ip.toLowerCase().startsWith("::ffff:") && ip.includes(".") ? ip.slice(7) : ip;
 }
 
+/**
+ * A request target's path, without its query or fragment.
+ *
+ * A plain string split, so a malformed target (bad %-encoding like `//%ff@h/`,
+ * stray characters) can never throw: `url.parse` did, and the throw was
+ * uncaught in server-wrapper.mjs's request handler, taking the whole proxy
+ * down on a single crafted request (pentest PT-01). The wrapper only needs the
+ * path prefix to spot `/_next/static/`, so no decoding happens here.
+ */
+export function requestPathname(url) {
+  return String(url ?? "/").split(/[?#]/, 1)[0];
+}
+
 /** Parses the TRUSTED_PROXY_IPS env value (comma-separated) into a set. */
 export function parseTrustedProxies(value) {
   return new Set(

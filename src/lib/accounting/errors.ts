@@ -7,7 +7,14 @@ export type JournalProblemCode =
   | "ARCHIVED_ACCOUNT"
   | "TOO_FEW_LINES"
   | "UNBALANCED"
-  | "LOCKED_PERIOD";
+  | "LOCKED_PERIOD"
+  | "UNSUPPORTED_CURRENCY"
+  | "INVALID_RATE"
+  | "RATE_MISMATCH"
+  | "ACCOUNT_CURRENCY"
+  | "COMPANY_NEEDED"
+  | "COMPANY_CURRENCY"
+  | "UNKNOWN_COMPANY";
 
 /** A broken rule, reported per document line where it belongs to one. */
 export interface RuleProblem {

@@ -14,6 +14,21 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.4.0",
+    date: "2026-12-24",
+    highlights: [
+      "Other currencies: a bank account can now be kept in naira, dollars or euros, with its statement, matching and reconciliation report in that currency while the books stay in pounds. Journals can record the foreign amount and rate of each line, and moving money between a sterling and a foreign account is matched on both statements. Posting a foreign line always asks for the rate; the last one used is offered, never applied without asking.",
+      "Period-end rates: \"Restate foreign balances\", linked from the Bank accounts page, brings money held or owed in other currencies to a closing rate, posting only the difference to Exchange gains and losses and reversing it the next day. The year-end checklist fails until every foreign balance is at the year-end rate.",
+      "Connected companies: list the companies this one owns, is owned by or shares an owner with. Bank lines with them are recorded as loans, repayments, shares or dividends, each company has a statement to agree balances (page, CSV and PDF), loan terms and the signed agreement can be kept on file, and a loan can be held in another currency. The year end adds checks for them and a schedule for the accountant.",
+      "Paid personally: Accounting → Journals can post a company cost the director paid themselves against the director's loan account, with its receipt.",
+      "Statements in any layout: the import screen lets you choose the heading row, separator, date style, signs and description columns for each bank or card account, and remembers them. Title blocks and totals around the lines are left out, and lines already held are refused unless you confirm them.",
+      "Share subdivisions: the share register can record a split of every share in a class, and the register and statement of capital use the nominal value in force on each date.",
+      "Account ledgers show the currency, amount and rate of money that moved in another currency, and a foreign bank account shows its own running balance.",
+      "Hermes can now read the trial balance, profit and loss, balance sheet, account ledgers, aged debtors and creditors, the VAT preview, contacts, invoices, bills, cash flow, budget against actual, foreign balances, exchange rates, connected companies and (with its own permission) the audit log.",
+      "Security: tighter checks on requests and user changes, invoice PDFs no longer fail on names in other scripts or the naira sign, and a dependency update for a security advisory.",
+    ],
+  },
+  {
     version: "0.3.4",
     date: "2026-12-22",
     highlights: [

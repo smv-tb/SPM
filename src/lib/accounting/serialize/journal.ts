@@ -1,8 +1,9 @@
 import { toPence, type Pence } from "@/lib/money";
 import { ledgerDateKey } from "../dates";
+import { serializeForeign, type ForeignColumns, type SerializedForeign } from "../foreign";
 import type { Money } from "./shared";
 
-export interface SerializedLine {
+export interface SerializedLine extends SerializedForeign {
   id: string;
   lineNumber: number;
   accountId: string;
@@ -14,9 +15,11 @@ export interface SerializedLine {
   projectId: string | null;
   phaseId: string | null;
   milestoneId: string | null;
+  connectedCompanyId: string | null;
+  connectedCompanyName?: string;
 }
 
-interface LineRow {
+interface LineRow extends ForeignColumns {
   id: string;
   lineNumber: number;
   accountId: string;
@@ -27,6 +30,8 @@ interface LineRow {
   phaseId: string | null;
   milestoneId: string | null;
   account?: { code: string; name: string } | null;
+  connectedCompanyId?: string | null;
+  connectedCompany?: { name: string } | null;
 }
 
 export function serializeLine(line: LineRow): SerializedLine {
@@ -39,9 +44,12 @@ export function serializeLine(line: LineRow): SerializedLine {
     description: line.description,
     debit: toPence(line.debit),
     credit: toPence(line.credit),
+    ...serializeForeign(line),
     projectId: line.projectId,
     phaseId: line.phaseId,
     milestoneId: line.milestoneId,
+    connectedCompanyId: line.connectedCompanyId ?? null,
+    connectedCompanyName: line.connectedCompany?.name,
   };
 }
 

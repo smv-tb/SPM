@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { httpUrl } from "../_helpers";
 import { fundingSchema } from "../funding";
 import { projectUpdateSchema } from "../project";
@@ -41,5 +43,23 @@ describe("URL fields use httpUrl", () => {
   it("user avatarUrl", () => {
     const user = { email: "a@example.com", name: "A" };
     expect(userSchema.safeParse({ ...user, avatarUrl: evil }).success).toBe(false);
+  });
+
+  // The cases above name schemas one by one, so a URL field declared inline in a
+  // route (POST /api/project once took `javascript:` logos that way, pentest PT-04)
+  // went unseen. This scans the source: a bare `.url(` anywhere but _helpers.ts fails.
+  it("no URL field anywhere bypasses httpUrl", () => {
+    const root = join(process.cwd(), "src");
+    const files = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) return name === "__tests__" || name === "generated" ? [] : files(full);
+        return /\.(ts|tsx)$/.test(name) ? [full] : [];
+      });
+    const offenders = files(root)
+      .filter((f) => !f.endsWith(join("schemas", "_helpers.ts")))
+      .filter((f) => /\.url\(/.test(readFileSync(f, "utf8")))
+      .map((f) => relative(root, f));
+    expect(offenders, "use httpUrl from src/schemas/_helpers.ts instead of z.string().url()").toEqual([]);
   });
 });

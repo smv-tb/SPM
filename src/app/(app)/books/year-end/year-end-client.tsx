@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, CircleCheck, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleCheck, Download, XCircle } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -178,6 +178,17 @@ export function YearEndClient({ years, selected, result, canAcknowledge }: Props
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {entry.downloads && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {entry.downloads.map((d) => (
+                            <Button key={d.href} variant="outline" size="sm" asChild>
+                              <a href={d.href} target="_blank" rel="noreferrer">
+                                <Download className="w-3.5 h-3.5" aria-hidden /> {d.label}
+                              </a>
+                            </Button>
+                          ))}
+                        </div>
                       )}
                       {entry.acknowledgement && entry.status === "WARN" && (
                         <p className={cn("mt-2 text-xs", entry.acknowledged ? "text-muted-foreground" : "text-amber-700")}>

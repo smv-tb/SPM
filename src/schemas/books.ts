@@ -1,5 +1,17 @@
 import { z } from "zod";
 import { ACCOUNT_TYPES } from "@/lib/accounting/chart";
+import { accountNumberProblem } from "@/lib/accounting/account-details";
+import { DOCUMENT_KINDS, MAX_LOAN_TERMS, MONEY_KINDS, RELATIONSHIPS } from "@/lib/accounting/connected-company";
+import { BASE_CURRENCY, FOREIGN_CURRENCIES } from "@/lib/currency";
+import {
+  AMOUNT_SIGNS,
+  DATE_FORMATS,
+  DELIMITERS,
+  HEADING_SEARCH_ROWS,
+  NUMBER_FORMATS,
+  STATEMENT_FIELDS,
+} from "@/lib/accounting/statement-import";
+import { partialUpdate } from "./_helpers";
 
 /**
  * Request shapes for the books API.
@@ -35,16 +47,27 @@ export const accountUpdateSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, "Nothing to update");
 
+export const ForeignCurrencyEnum = z.enum(FOREIGN_CURRENCIES);
+
 export const journalLineSchema = z.object({
   accountId: z.string().uuid("Invalid account"),
+  /** Always sterling, on a foreign line too. */
   debit: amount.nullable().optional(),
   credit: amount.nullable().optional(),
+  /** What the line was in the currency it moved in: all three, or none. */
+  currency: ForeignCurrencyEnum.nullable().optional(),
+  /** Unsigned: the side comes from debit or credit. */
+  currencyAmount: amount.nullable().optional(),
+  /** Foreign units per £1. */
+  exchangeRate: amount.nullable().optional(),
   description: z.string().max(300).nullable().optional(),
   // Tracking dimensions are not UUID-validated: legacy phases and projects
   // carry slug-style ids from the ODS migration (same reasoning as funding).
   projectId: z.string().min(1).nullable().optional(),
   phaseId: z.string().min(1).nullable().optional(),
   milestoneId: z.string().min(1).nullable().optional(),
+  /** The connected company it was with; needed on the accounts kept company by company. */
+  connectedCompanyId: z.string().uuid("Invalid company").nullable().optional(),
 });
 
 export const journalSchema = z.object({
@@ -54,6 +77,51 @@ export const journalSchema = z.object({
   lines: z.array(journalLineSchema).min(1, "Add at least one line").max(200),
   /** Post immediately rather than leaving a draft. */
   post: z.boolean().default(false),
+});
+
+/**
+ * A company cost someone paid with their own money: owed back to them through
+ * the director's loan account. Sterling needs no rate; anything else needs the
+ * rate and where it came from.
+ */
+export const personalCostSchema = z
+  .object({
+    date: dateOnly,
+    accountId: z.string().uuid("Choose what the money was spent on"),
+    currency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).default(BASE_CURRENCY),
+    /** In `currency`, as written. */
+    amount,
+    exchangeRate: amount.nullable().optional(),
+    rateSource: z.string().trim().max(100).nullable().optional(),
+    description: z.string().trim().min(1, "Say what it was for").max(300),
+    reference: z.string().max(100).nullable().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.currency === BASE_CURRENCY) return;
+    if (v.exchangeRate == null || String(v.exchangeRate).trim() === "") {
+      ctx.addIssue({ code: "custom", path: ["exchangeRate"], message: "Give the exchange rate" });
+    }
+    if (!v.rateSource) {
+      ctx.addIssue({ code: "custom", path: ["rateSource"], message: "Say where the exchange rate came from" });
+    }
+  });
+
+export const exchangeRateQuerySchema = z.object({ currency: ForeignCurrencyEnum, date: dateOnly });
+
+/** Balances in other currencies restated at a day's closing rates: one rate for each currency held. */
+export const revaluationSchema = z.object({
+  date: dateOnly,
+  rates: z
+    .array(
+      z.object({
+        currency: ForeignCurrencyEnum,
+        exchangeRate: amount,
+        rateSource: z.string().trim().min(1, "Say where the exchange rate came from").max(100),
+      })
+    )
+    .min(1, "Give the closing rate")
+    .max(FOREIGN_CURRENCIES.length)
+    .refine((rates) => new Set(rates.map((r) => r.currency)).size === rates.length, "Give one rate for each currency"),
 });
 
 export const journalReverseSchema = z.object({
@@ -297,7 +365,9 @@ export const refundSchema = z.object({
 
 const bankDetails = {
   sortCode: z.string().regex(/^\s*\d{2}-?\d{2}-?\d{2}\s*$/, "A sort code is six digits, e.g. 30-99-50"),
-  accountNumber: z.string().regex(/^\s*\d{8}\s*$/, "An account number is eight digits"),
+  /** Only a length here: what it must look like depends on the account's currency. */
+  accountNumber: z.string().max(60),
+  bankName: z.string().trim().min(1, "Say which bank the account is with").max(100),
 };
 /** Four digits exactly, so a whole card number pasted by mistake is refused, not stored. */
 const cardLastFour = z.string().regex(/^\s*\d{4}\s*$/, "Give the last four digits of the card, and only those");
@@ -308,13 +378,16 @@ const bankAccountBase = {
 
 /**
  * A bank account (the default when `kind` is omitted) needs a sort code and
- * account number; a company credit card needs its last four digits, and takes
- * neither of the others.
+ * account number, or when it is kept in another currency the bank's name and
+ * its number there; a company credit card needs its last four digits, and takes
+ * none of the others.
  */
 export const bankAccountCreateSchema = z
   .object({
     ...bankAccountBase,
     kind: z.enum(["BANK", "CREDIT_CARD"]).default("BANK"),
+    currency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).default(BASE_CURRENCY),
+    bankName: bankDetails.bankName.optional(),
     sortCode: bankDetails.sortCode.optional(),
     accountNumber: bankDetails.accountNumber.optional(),
     cardLastFour: cardLastFour.optional(),
@@ -325,9 +398,18 @@ export const bankAccountCreateSchema = z
       if (v.cardLastFour === undefined) problem("cardLastFour", "Give the last four digits of the card");
       if (v.sortCode !== undefined) problem("sortCode", "A credit card has no sort code");
       if (v.accountNumber !== undefined) problem("accountNumber", "A credit card has no account number");
+      if (v.bankName !== undefined) problem("bankName", "A credit card has no bank name");
+      if (v.currency !== BASE_CURRENCY) problem("currency", "A company credit card is kept in sterling");
     } else {
-      if (v.sortCode === undefined) problem("sortCode", "A sort code is six digits, e.g. 30-99-50");
-      if (v.accountNumber === undefined) problem("accountNumber", "An account number is eight digits");
+      if (v.currency === BASE_CURRENCY) {
+        if (v.sortCode === undefined) problem("sortCode", "A sort code is six digits, e.g. 30-99-50");
+        if (v.bankName !== undefined) problem("bankName", "A UK account is identified by its sort code");
+      } else {
+        if (v.bankName === undefined) problem("bankName", "Say which bank the account is with");
+        if (v.sortCode !== undefined) problem("sortCode", "Only a UK sterling account has a sort code");
+      }
+      const wrong = accountNumberProblem(v.currency, v.accountNumber);
+      if (wrong) problem("accountNumber", wrong);
       if (v.cardLastFour !== undefined) problem("cardLastFour", "Card digits belong to a credit card");
     }
   });
@@ -336,6 +418,7 @@ export const bankAccountUpdateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
     sortCode: bankDetails.sortCode.optional(),
+    bankName: bankDetails.bankName.optional(),
     accountNumber: bankDetails.accountNumber.optional(),
     cardLastFour: cardLastFour.optional(),
     isArchived: z.boolean().optional(),
@@ -348,15 +431,19 @@ export const importProfileSchema = z.object({
   // single amount column, and profiles saved before cards have no `amount` key).
   // In Zod 4 a plain z.record over an enum demands every key.
   columns: z.partialRecord(
-    z.enum(["date", "type", "sortCode", "accountNumber", "description", "debit", "credit", "amount", "balance"]),
+    z.enum(STATEMENT_FIELDS),
     z.string().max(100).nullable()
   ),
-  dateFormat: z.enum(["DD/MM/YYYY", "YYYY-MM-DD", "MM/DD/YYYY"]),
-  numberFormat: z.enum(["UK", "EU"]),
+  dateFormat: z.enum(DATE_FORMATS),
+  numberFormat: z.enum(NUMBER_FORMATS),
   /** With one signed amount column: what a positive number means. */
-  amountSign: z.enum(["IN_POSITIVE", "OUT_POSITIVE"]).nullable().optional(),
+  amountSign: z.enum(AMOUNT_SIGNS).nullable().optional(),
   /** The balance column is the amount owed (a credit card). */
   balanceOwed: z.boolean().optional(),
+  /** The money-out column is written with a minus sign. */
+  outNegative: z.boolean().optional(),
+  delimiter: z.enum(DELIMITERS).nullable().optional(),
+  headingRow: z.number().int().min(0).max(HEADING_SEARCH_ROWS).nullable().optional(),
 });
 
 const ids = (label: string) => z.array(z.string().uuid(label)).min(1).max(50);
@@ -379,6 +466,50 @@ export const reconcileBillsSchema = z.object({
 export const reconcileCreateSchema = z.object({
   statementLineId: z.string().uuid("Invalid statement line"),
   accountId: z.string().uuid("Choose an account"),
+  memo: z.string().max(300).nullable().optional(),
+  /** Foreign units per £1: needed on an account in another currency, refused on a sterling one. */
+  exchangeRate: amount.nullable().optional(),
+  rateSource: z.string().trim().max(100).nullable().optional(),
+  /** The line names a connected company, and someone has said it is not money with it. */
+  notConnected: z.boolean().optional(),
+});
+
+/** A statement line that is money with a connected company, and what it was. */
+export const reconcileConnectedSchema = z.object({
+  statementLineId: z.string().uuid("Invalid statement line"),
+  companyId: z.string().uuid("Choose the company"),
+  kind: z.enum(MONEY_KINDS),
+  /** How much of the loan it is, when that is in another currency than the bank account. */
+  loanAmount: amount.nullable().optional(),
+  memo: z.string().max(300).nullable().optional(),
+  exchangeRate: amount.nullable().optional(),
+  rateSource: z.string().trim().max(100).nullable().optional(),
+});
+
+export const connectedCompanySchema = z.object({
+  name: z.string().trim().min(1, "Give the company's name").max(200),
+  country: z.string().trim().min(1, "Give the country it is registered in").max(100),
+  registrationNumber: z.string().trim().max(50).nullable().optional(),
+  relationship: z.enum(RELATIONSHIPS),
+  /** What loans with it are agreed in; sterling when left out. */
+  loanCurrency: z.enum([BASE_CURRENCY, ...FOREIGN_CURRENCIES]).optional(),
+  /** Up to two decimal places. */
+  percentHeld: amount.nullable().optional(),
+  connectedFrom: dateOnly.nullable().optional(),
+  connectedTo: dateOnly.nullable().optional(),
+  contactId: z.string().uuid("Invalid contact").nullable().optional(),
+  loanTerms: z.string().max(MAX_LOAN_TERMS).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+});
+export const connectedDocumentKindSchema = z.enum(DOCUMENT_KINDS);
+export const connectedCompanyUpdateSchema = partialUpdate(connectedCompanySchema.extend({ isArchived: z.boolean() }));
+
+/** The other side of a transfer: its line on that statement, or its amount in that account's currency. */
+export const reconcileTransferSchema = z.object({
+  statementLineId: z.string().uuid("Invalid statement line"),
+  otherBankAccountId: z.string().uuid("Choose the other account"),
+  otherStatementLineId: z.string().uuid("Invalid statement line").nullable().optional(),
+  otherAmount: amount.nullable().optional(),
   memo: z.string().max(300).nullable().optional(),
 });
 

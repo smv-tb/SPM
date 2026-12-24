@@ -60,7 +60,7 @@ describe("duplicate detection index", () => {
 });
 
 describe("what the audit log may see", () => {
-  const row = {
+  const row = { currency: "GBP",
     id: "acct-1", name: "Main", sortCode: "309950",
     accountNumber: sealNumber("12345678", ctx, ring), accountNumberIdx: "k1:abc",
   };

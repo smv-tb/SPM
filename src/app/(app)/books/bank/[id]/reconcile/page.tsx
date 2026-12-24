@@ -6,7 +6,7 @@ import { hasPermission } from "@/lib/permissions";
 import { toPence } from "@/lib/money";
 import { ledgerDateKey } from "@/lib/accounting/dates";
 import { SYSTEM_ACCOUNT_CODES } from "@/lib/accounting/chart";
-import { reconcileView } from "@/lib/accounting/reconciliation";
+import { acrossCurrencies, reconcileView } from "@/lib/accounting/reconciliation";
 import { serializeBankAccount } from "@/lib/accounting/serialize";
 import { missingReceiptWhere } from "@/lib/accounting/receipts-query";
 import { ReconcileClient } from "./reconcile-client";
@@ -26,9 +26,17 @@ export default async function ReconcilePage({ params }: { params: Promise<{ id: 
   const [view, accounts, recent] = await Promise.all([
     reconcileView(prisma, id),
     // Where a line with nothing in the books can be posted: any live account
-    // but trade debtors (customers go through invoices) and this bank itself.
+    // but trade debtors (customers go through invoices), this bank itself, and
+    // our accounts in another currency (those are transfers), and the ones for
+    // connected companies (those have a form of their own).
     prisma.ledgerAccount.findMany({
-      where: { isArchived: false, id: { not: account.ledgerAccountId }, code: { not: SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS } },
+      where: {
+        isArchived: false,
+        connectedRole: null,
+        id: { not: account.ledgerAccountId },
+        code: { not: SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS },
+        NOT: acrossCurrencies(account.currency),
+      },
       select: { id: true, code: true, name: true, type: true },
       orderBy: { code: "asc" },
     }),

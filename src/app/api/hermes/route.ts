@@ -45,6 +45,50 @@ function unauthorized(message: string): Response {
   });
 }
 
+/**
+ * The largest request body Hermes reads. The biggest legitimate call is a
+ * 200-item bulk update, far below this; without a cap the transport would
+ * buffer whatever it is sent.
+ */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+function tooLarge(): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: `Request body over ${MAX_BODY_BYTES} bytes` }, id: null }),
+    { status: 413, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+/**
+ * The request with its body read up to MAX_BODY_BYTES, or a 413. A declared
+ * Content-Length is checked first; a chunked body is counted as it arrives.
+ */
+async function withBodyLimit(req: Request): Promise<Request | Response> {
+  if (req.method !== "POST" || !req.body) return req;
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return tooLarge();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      void reader.cancel();
+      return tooLarge();
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal });
+}
+
 function badRequest(message: string): Response {
   return new Response(
     JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }),
@@ -52,10 +96,14 @@ function badRequest(message: string): Response {
   );
 }
 
-async function handleMcpRequest(req: Request): Promise<Response> {
-  const auth = await withHermesAuth(req);
+async function handleMcpRequest(incoming: Request): Promise<Response> {
+  const auth = await withHermesAuth(incoming);
   if (!auth.ok) return unauthorized(auth.error);
   const { principal } = auth;
+
+  // Authenticated first, so an anonymous caller cannot make us read a megabyte.
+  const req = await withBodyLimit(incoming);
+  if (req instanceof Response) return req;
 
   pruneIdleSessions();
 

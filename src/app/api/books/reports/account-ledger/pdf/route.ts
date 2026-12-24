@@ -8,7 +8,7 @@ import { COMPANY_SETTINGS_ID } from "@/lib/accounting/posting";
 import { loadFullAccountLedger } from "@/lib/accounting/account-ledger-query";
 import { ledgerExportRequest } from "@/lib/accounting/account-ledger-request";
 import {
-  ACCOUNT_LEDGER_COLUMNS,
+  accountLedgerColumns,
   accountLedgerFilename,
   accountLedgerRows,
   accountLedgerSubtitle,
@@ -28,7 +28,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
     title: "Account ledger",
     company: reportCompany(settings),
     subtitle: accountLedgerSubtitle(account, window),
-    columns: ACCOUNT_LEDGER_COLUMNS,
+    ...accountLedgerColumns(ledger),
     rows: accountLedgerRows(account, ledger, window),
     note: `Balances are shown ${account.sign === 1 ? "debit" : "credit"} positive, the account's natural side.`,
   });

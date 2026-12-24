@@ -1,8 +1,9 @@
 import { Prisma, type JournalSourceType } from "@prisma/client";
 import { fromPence, toPence } from "@/lib/money";
+import { BASE_CURRENCY, fromRate } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { ledgerDateKey } from "./dates";
-import { AccountingError } from "./errors";
+import { AccountingError, type JournalProblem } from "./errors";
 import {
   allocateJournalNumber,
   reverseLines,
@@ -10,6 +11,7 @@ import {
   type AccountRef,
   type JournalLineDraft,
 } from "./journal";
+import { readForeign, type ForeignColumns } from "./foreign";
 
 /**
  * The only code that writes the general ledger. Every function takes the
@@ -40,15 +42,45 @@ async function loadAccounts(tx: Tx, lines: JournalLineDraft[]): Promise<Map<stri
   const ids = [...new Set(lines.map((l) => l.accountId))];
   const accounts = await tx.ledgerAccount.findMany({
     where: { id: { in: ids } },
-    select: { id: true, code: true, name: true, isArchived: true },
+    select: { id: true, code: true, name: true, isArchived: true, connectedRole: true, bankAccount: { select: { currency: true } } },
   });
-  return new Map(accounts.map((a) => [a.id, a]));
+  return new Map(
+    accounts.map(({ bankAccount, connectedRole, ...a }) => [
+      a.id,
+      { ...a, perCompany: connectedRole !== null, holdsLoans: connectedRole === "OWED_BY" || connectedRole === "OWED_TO", currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
+    ])
+  );
 }
 
 function throwIfProblems(problems: ReturnType<typeof validateJournal>, verb: string): void {
   if (problems.length > 0) {
     throw new AccountingError("INVALID_JOURNAL", `Journal cannot be ${verb}`, 422, problems);
   }
+}
+
+/** A company that is not there, or whose loans are in another currency, is a problem on its line, not a database error. */
+async function checkCompanies(tx: Tx, lines: JournalLineDraft[], accounts: ReadonlyMap<string, AccountRef>): Promise<void> {
+  const ids = [...new Set(lines.flatMap((l) => (l.connectedCompanyId ? [l.connectedCompanyId] : [])))];
+  if (ids.length === 0) return;
+  const companies = await tx.connectedCompany.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, loanCurrency: true } });
+  const known = new Map(companies.map((c) => [c.id, c]));
+  throwIfProblems(
+    lines.flatMap<JournalProblem>((l, i) => {
+      if (!l.connectedCompanyId) return [];
+      const company = known.get(l.connectedCompanyId);
+      if (!company) return [{ code: "UNKNOWN_COMPANY", message: "That connected company does not exist", line: i + 1 }];
+      const { name, loanCurrency } = company;
+      if (loanCurrency === BASE_CURRENCY || !accounts.get(l.accountId)?.holdsLoans || l.foreign?.currency === loanCurrency) return [];
+      return [
+        {
+          code: "COMPANY_CURRENCY",
+          message: `Loans with ${name} are in ${loanCurrency}: give the amount in ${loanCurrency} and the exchange rate`,
+          line: i + 1,
+        },
+      ];
+    }),
+    "saved"
+  );
 }
 
 function lineRows(lines: JournalLineDraft[]) {
@@ -62,10 +94,14 @@ function lineRows(lines: JournalLineDraft[]) {
     phaseId: l.phaseId ?? null,
     milestoneId: l.milestoneId ?? null,
     vatCode: l.vatCode ?? null,
+    currency: l.foreign?.currency ?? null,
+    currencyAmount: l.foreign ? fromPence(l.foreign.amount) : null,
+    exchangeRate: l.foreign ? fromRate(l.foreign.rate) : null,
+    connectedCompanyId: l.connectedCompanyId ?? null,
   }));
 }
 
-function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null }[]): JournalLineDraft[] {
+function toDrafts(lines: (ForeignColumns & { accountId: string; debit: Prisma.Decimal; credit: Prisma.Decimal; description: string | null; projectId: string | null; phaseId: string | null; milestoneId: string | null; vatCode: string | null; connectedCompanyId: string | null })[]): JournalLineDraft[] {
   return lines.map((l) => ({
     accountId: l.accountId,
     debit: toPence(l.debit),
@@ -76,6 +112,8 @@ function toDrafts(lines: { accountId: string; debit: Prisma.Decimal; credit: Pri
     milestoneId: l.milestoneId,
     // A reversal carries the codes too, so a voided sale nets out on the return.
     vatCode: l.vatCode,
+    foreign: readForeign(l),
+    connectedCompanyId: l.connectedCompanyId,
   }));
 }
 
@@ -88,9 +126,13 @@ async function findEntry(tx: Tx, id: string) {
 export async function createDraftJournal(tx: Tx, input: JournalInput, actor: AuditActor) {
   const accounts = await loadAccounts(tx, input.lines);
   throwIfProblems(
-    validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
+    validateJournal(
+      { date: input.date, lines: input.lines },
+      { lockDate: null, accounts, mode: "draft", revaluation: input.sourceType === "REVALUATION" }
+    ),
     "saved"
   );
+  await checkCompanies(tx, input.lines, accounts);
 
   const entry = await tx.journalEntry.create({
     data: {
@@ -125,6 +167,7 @@ export async function updateDraftJournal(tx: Tx, id: string, input: JournalInput
     validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
     "saved"
   );
+  await checkCompanies(tx, input.lines, accounts);
 
   await tx.journalLine.deleteMany({ where: { entryId: id } });
   const updated = await tx.journalEntry.update({
@@ -183,7 +226,16 @@ export async function postJournal(tx: Tx, id: string, actor: AuditActor) {
   const lines = toDrafts(entry.lines);
   const accounts = await loadAccounts(tx, lines);
   throwIfProblems(
-    validateJournal({ date: entry.date, lines }, { lockDate: settings.lockDate, accounts, mode: "post" }),
+    validateJournal(
+      { date: entry.date, lines },
+      {
+        lockDate: settings.lockDate,
+        accounts,
+        mode: "post",
+        // A reversal's lines are copied from a posted entry, so a zero can only be a revaluation's.
+        revaluation: entry.sourceType === "REVALUATION" || entry.sourceType === "REVERSAL",
+      }
+    ),
     "posted"
   );
 

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { fromPence, toPence } from "@/lib/money";
 import { recordAudit, type AuditActor } from "@/lib/audit";
@@ -18,12 +17,8 @@ import {
   type BillLineInput,
   type BillStatus,
 } from "./bill";
-import {
-  MAX_ATTACHMENTS_PER_BILL,
-  MAX_ATTACHMENT_BYTES,
-  cleanAttachmentName,
-  sniffAttachmentType,
-} from "./bill-attachment";
+import { attachmentColumns } from "./attachment-file";
+import { MAX_ATTACHMENTS_PER_BILL } from "./bill-attachment";
 import { accountIdForCode, assertStoredFigures, userId } from "./invoices";
 import { isVatRegistered } from "./vat-registration";
 import { postNewJournal, reverseJournal } from "./posting";
@@ -379,25 +374,10 @@ export async function addBillAttachment(
   if (bill.attachments.length >= MAX_ATTACHMENTS_PER_BILL) {
     throw new AccountingError("TOO_MANY_FILES", `A bill can have at most ${MAX_ATTACHMENTS_PER_BILL} attachments`, 422);
   }
-  if (file.bytes.length === 0) throw new AccountingError("BAD_FILE", "The file is empty", 422);
-  if (file.bytes.length > MAX_ATTACHMENT_BYTES) throw new AccountingError("BAD_FILE", "The file is larger than 5 MB", 422);
-  const contentType = sniffAttachmentType(file.bytes);
-  if (!contentType) {
-    throw new AccountingError("BAD_FILE", "Attach the bill as a PDF, or a PNG or JPEG photo", 422);
-  }
-
-  const sha256 = createHash("sha256").update(file.bytes).digest("hex");
-  const same = bill.attachments.find((a) => a.sha256 === sha256);
-  if (same) throw new AccountingError("ALREADY_ATTACHED", `That file is already attached as ${same.fileName}`, 409);
-
   const attachment = await tx.billAttachment.create({
     data: {
       billId,
-      fileName: cleanAttachmentName(file.fileName, contentType),
-      contentType,
-      size: file.bytes.length,
-      sha256,
-      data: Buffer.from(file.bytes),
+      ...attachmentColumns(file, "the bill", bill.attachments),
       uploadedById: userId(actor),
     },
     select: attachmentMeta,

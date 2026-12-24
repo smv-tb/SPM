@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { withErrorHandler } from "@/lib/api-errors";
 import { hasPermission } from "@/lib/permissions";
 import { projectUpdateSchema } from "@/schemas/project";
+import { httpUrl } from "@/schemas/_helpers";
 import { isPrivateUrl } from "@/lib/ssrf";
 import { actorFromSession, recordAudit, requestIp } from "@/lib/audit";
 import { createProject } from "@/lib/projects";
@@ -16,7 +17,8 @@ const projectCreateSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   startDate: z.coerce.date().nullable().optional(),
   endDate: z.coerce.date().nullable().optional(),
-  logoUrl: z.string().url("Logo URL must be a valid URL").max(500).nullable().optional(),
+  // http(s) only, like the update schema: a bare z.string() url check also takes javascript:, data: and file: (pentest PT-04).
+  logoUrl: httpUrl.max(500).nullable().optional(),
   /** Copy phases, tags and custom fields from this project. */
   templateProjectId: z.string().min(1).max(100).nullable().optional(),
 });

@@ -1,4 +1,6 @@
 node_modules
+# Yarn's local install state (git-ignored, so absent from a fresh clone); Corepack supplies Yarn.
+.yarn
 .git
 .gitignore
 .claude
@@ -22,3 +24,4 @@ docker-compose.yml
 deploy
 # Throwaway-database checks: local only (git-ignored), never in the image.
 prisma/checks
+.trivyignore

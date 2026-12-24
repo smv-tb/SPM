@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { toRate } from "@/lib/currency";
 import {
   addMonthsKey,
   buildChecklist,
   yearEndChecks,
   yearsToList,
   type CheckKey,
+  type ConnectedFact,
   type YearEndFacts,
 } from "@/lib/accounting/year-end";
 
@@ -14,6 +16,7 @@ const clean = (): YearEndFacts => ({
   today: "2027-11-15",
   trialBalance: { balanced: true, totalDebit: 123_45, totalCredit: 123_45 },
   bankAccounts: [{ id: "b1", name: "Current", status: "AGREES", difference: 0, notInBooks: 0, lastLineDate: "2027-10-31" }],
+  foreignBalances: [],
   drafts: { journals: 0, invoices: 0, creditNotes: 0, bills: 0 },
   suspense: 0,
   openingAdjustments: 0,
@@ -26,6 +29,7 @@ const clean = (): YearEndFacts => ({
   corporationTaxPosted: true,
   vat: { registered: false, filedTo: null },
   debtorsOver90: [],
+  connected: [],
 });
 
 const statusOf = (f: YearEndFacts, key: CheckKey) => yearEndChecks(f).find((c) => c.key === key)!.status;
@@ -38,6 +42,7 @@ describe("yearEndChecks", () => {
       "year_ended",
       "trial_balance",
       "bank_reconciled",
+      "foreign_balances_revalued",
       "no_drafts",
       "suspense_zero",
       "opening_adjustments_zero",
@@ -48,7 +53,25 @@ describe("yearEndChecks", () => {
       "corporation_tax_accrued",
       "vat_returns_filed",
       "old_debtors_reviewed",
+      "connected_balances_agreed",
+      "connected_loan_agreements",
+      "connected_values_reviewed",
+      "connected_details_given",
     ]);
+  });
+
+  it("needs every foreign balance at the rate recorded for the year end", () => {
+    const naira = { name: "Naira", currency: "NGN", foreign: 100_000_000, sterling: 500_00, rate: toRate("2000") };
+    const check = (...foreignBalances: YearEndFacts["foreignBalances"]) =>
+      yearEndChecks({ ...clean(), foreignBalances }).find((c) => c.key === "foreign_balances_revalued")!;
+    expect(check(naira)).toMatchObject({ status: "PASS", link: "/books/bank/revaluation?date=2027-10-31" });
+    expect(check(naira).detail).toContain("₦2,000 per £1");
+    expect(check(naira, { ...naira, rate: null })).toMatchObject({ status: "FAIL", items: [{ amount: 500_00 }] });
+    expect(check({ ...naira, rate: null }).items![0].label).toContain("no closing rate");
+    // Something dated in the year was posted afterwards.
+    expect(check({ ...naira, foreign: 110_000_000 }).items![0].label).toContain("has changed");
+    // Emptied, with pounds left behind.
+    expect(check({ ...naira, foreign: 0, sterling: 1 }).status).toBe("FAIL");
   });
 
   it("fails a year that has not ended, including on its last day", () => {
@@ -139,6 +162,50 @@ describe("yearEndChecks", () => {
 
     it("passes when not VAT registered", () => {
       expect(statusOf(clean(), "vat_returns_filed")).toBe("PASS");
+    });
+  });
+
+  describe("connected companies", () => {
+    const company = (over: Partial<ConnectedFact>): ConnectedFact => ({
+      id: "c1", name: "Acme", invested: 0, owedToUs: 0, owedByUs: 0, agreementOnFile: false, entries: 0, documents: 0, ...over,
+    });
+    const run = (...connected: ConnectedFact[]) => {
+      const checks = yearEndChecks({ ...clean(), connected });
+      return (key: CheckKey) => checks.find((c) => c.key === key)!;
+    };
+
+    it("gives a loan in another currency in both", () => {
+      const at = run(company({ owedToUs: 500_00, foreign: { currency: "NGN", owedToUs: 1_000_000_00, owedByUs: 0 } }));
+      expect(at("connected_balances_agreed").detail).toContain("Acme owes us £500.00 (₦1,000,000.00)");
+      expect(at("connected_values_reviewed").detail).toContain("loan £500.00 (₦1,000,000.00)");
+    });
+
+    it("asks for balances, agreements and values wherever money is outstanding", () => {
+      const at = run(company({ owedToUs: 1_100_00, invested: 250_00, entries: 3 }), company({ id: "c2", name: "Bolt", owedByUs: 200_00, agreementOnFile: true }));
+      expect(at("connected_balances_agreed")).toMatchObject({ status: "WARN", detail: expect.stringContaining("Acme owes us £1,100.00; we owe Bolt £200.00") });
+      expect(at("connected_balances_agreed").items?.[0].link).toBe("/company/connected/c1?from=2026-11-01&to=2027-10-31");
+      expect(at("connected_loan_agreements")).toMatchObject({ status: "WARN", detail: expect.stringContaining("for Acme.") });
+      // What we owe is not an asset, so it has no value to lose.
+      expect(at("connected_values_reviewed").detail).toMatch(/^Acme \(shares £250\.00, loan £1,100\.00\)\. /);
+      expect(at("connected_details_given").detail).toContain("Acme (3 journals, 0 invoices and bills); Bolt (0 journals");
+      expect(at("connected_details_given").downloads?.map((d) => d.href)).toEqual([
+        "/api/books/year-end/2027-10-31/connected-companies/pdf",
+        "/api/books/year-end/2027-10-31/connected-companies/csv",
+      ]);
+    });
+
+    it("still wants the accountant told of one with nothing outstanding", () => {
+      const at = run(company({}));
+      expect(at("connected_details_given").status).toBe("WARN");
+      expect(["connected_balances_agreed", "connected_loan_agreements", "connected_values_reviewed"].map((k) => at(k as CheckKey).status)).toEqual(["PASS", "PASS", "PASS"]);
+    });
+
+    it("asks again when the balance or the entries change", () => {
+      const before = run(company({ owedToUs: 100, entries: 1 }));
+      const after = run(company({ owedToUs: 200, entries: 2 }));
+      for (const key of ["connected_balances_agreed", "connected_values_reviewed", "connected_details_given"] as const) {
+        expect(after(key).detail).not.toBe(before(key).detail);
+      }
     });
   });
 

@@ -5,6 +5,7 @@ import {
   pdfCompany,
   invoicePdfFilename,
   renderInvoicePdf,
+  toDrawable,
   vatColumnLabel,
   wrapText,
   type InvoicePdfCompany,
@@ -203,5 +204,43 @@ describe("vatColumnLabel", () => {
     expect(vatColumnLabel("EX")).toBe("Exempt");
     expect(vatColumnLabel("DRC20S")).toBe("RC");
     expect(vatColumnLabel(null)).toBe("");
+  });
+});
+
+describe("text the standard fonts cannot draw (pentest PT-03)", () => {
+  // Printable ASCII plus the Latin-1 letters WinAnsi has; enough to exercise each branch.
+  const drawable = new Set([..."\t !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~áéëöúü"].map((c) => c.codePointAt(0)!));
+
+  it("keeps what the font has, accents included", () => {
+    expect(toDrawable("Zoë Müller", drawable)).toBe("Zoë Müller");
+  });
+
+  it("strips an accent the font lacks, keeping the letter", () => {
+    expect(toDrawable("Ọláolúwa Àdìgún", drawable)).toBe("Oláolúwa Adigún");
+  });
+
+  it("spells out the naira sign", () => {
+    expect(toDrawable("₦500", drawable)).toBe("NGN 500");
+  });
+
+  it("falls back to ? for what has no readable form, and a space for odd whitespace", () => {
+    expect(toDrawable("Acme 🚀 Ltd", drawable)).toBe("Acme ? Ltd");
+    expect(toDrawable("谢谢", drawable)).toBe("??");
+    expect(toDrawable("a\u00a0b", drawable)).toBe("a b");
+  });
+
+  it("renders an invoice whose customer, lines and notes hold such text", async () => {
+    const bytes = await renderInvoicePdf(
+      {
+        ...invoice,
+        billToName: "Ọláolúwa Àdìgún 🚀",
+        billToAddress: "2 Ọ̀nà Street\nLagos",
+        notes: "Thank you — 谢谢",
+        lines: [{ ...invoice.lines[0], name: "Consulting ₦500k", description: "Phase ✓ complete" }],
+      },
+      company
+    );
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBeGreaterThan(0);
   });
 });

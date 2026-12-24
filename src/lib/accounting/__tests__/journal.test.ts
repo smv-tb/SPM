@@ -25,6 +25,26 @@ const post = (lines = balanced, lockDate: Date | null = null) =>
   validateJournal({ date, lines }, { lockDate, accounts, mode: "post" });
 const codes = (problems: { code: string }[]) => problems.map((p) => p.code);
 
+describe("accounts kept company by company", () => {
+  const withLoan = new Map(accounts).set("loan", { id: "loan", code: "1310", name: "Owed by connected companies", isArchived: false, perCompany: true });
+  const lines = (connectedCompanyId?: string) => [
+    { accountId: "loan", debit: 100, credit: 0, connectedCompanyId },
+    { accountId: "bank", debit: 0, credit: 100 },
+  ];
+  const check = (mode: "draft" | "post", id?: string) =>
+    validateJournal({ date, lines: lines(id) }, { lockDate: null, accounts: withLoan, mode });
+
+  it("needs the company on each line, in a draft too", () => {
+    expect(check("post")).toEqual([expect.objectContaining({ code: "COMPANY_NEEDED", line: 1 })]);
+    expect(codes(check("draft"))).toEqual(["COMPANY_NEEDED"]);
+    expect(check("post", "acme")).toEqual([]);
+  });
+
+  it("keeps the company on the reversal", () => {
+    expect(reverseLines(lines("acme"))[0]).toMatchObject({ credit: 100, connectedCompanyId: "acme" });
+  });
+});
+
 describe("validateJournal (post)", () => {
   it("accepts a balanced two-line journal", () => {
     expect(post()).toEqual([]);
@@ -127,5 +147,75 @@ describe("journalTotals / reverseLines", () => {
     const net = new Map<string, number>();
     for (const l of [...balanced, ...reversed]) net.set(l.accountId, (net.get(l.accountId) ?? 0) + l.debit - l.credit);
     expect([...net.values()]).toEqual([0, 0]);
+  });
+});
+
+describe("foreign amounts", () => {
+  const rate = 2_000_000_000; // ₦2,000 per £1
+  const foreign = (amount: number, over = {}) => ({ currency: "NGN", amount, rate, ...over });
+  const check = (f: ReturnType<typeof foreign>, debit = 50000) =>
+    codes(
+      validateJournal(
+        { date, lines: [{ accountId: "bank", debit, credit: 0, foreign: f }, { accountId: "grant", debit: 0, credit: debit }] },
+        { lockDate: null, accounts, mode: "post" }
+      )
+    );
+
+  it("accepts an amount its rate explains, to within a penny", () => {
+    expect(check(foreign(100_000_000))).toEqual([]);
+    expect(check(foreign(100_000_000), 50001)).toEqual([]);
+    expect(check(foreign(100_000_000), 49999)).toEqual([]);
+  });
+
+  it("refuses one it does not, naming both figures", () => {
+    expect(check(foreign(100_000_000), 50002)).toEqual(["RATE_MISMATCH"]);
+    const [problem] = validateJournal(
+      { date, lines: [{ accountId: "bank", debit: 100_000_000, credit: 0, foreign: foreign(100_000_000) }] },
+      { lockDate: null, accounts, mode: "draft" }
+    );
+    expect(problem.message).toBe("₦1,000,000.00 at ₦2,000 per £1 is £500.00, not £1,000,000.00");
+    expect(problem.line).toBe(1);
+  });
+
+  it("refuses the wrong side, no amount, a bad rate and an unknown currency", () => {
+    expect(check(foreign(-100_000_000))).toEqual(["RATE_MISMATCH"]);
+    expect(check(foreign(0))).toEqual(["INVALID_AMOUNT"]);
+    expect(check(foreign(100_000_000, { rate: 0 }))).toEqual(["INVALID_RATE"]);
+    expect(check(foreign(100_000_000, { currency: "JPY" }))).toEqual(["UNSUPPORTED_CURRENCY"]);
+  });
+
+  it("reverses at the original rate", () => {
+    const [line] = reverseLines([{ accountId: "bank", debit: 50000, credit: 0, foreign: foreign(100_000_000) }]);
+    expect(line).toEqual({ accountId: "bank", debit: 0, credit: 50000, foreign: foreign(-100_000_000) });
+  });
+});
+
+describe("a bank account kept in another currency", () => {
+  const kept = new Map(accounts).set("naira", { id: "naira", code: "1210", name: "Naira account", isArchived: false, currency: "NGN" });
+  const check = (foreign: { currency: string; amount: number; rate: number } | null) =>
+    validateJournal(
+      { date, lines: [{ accountId: "naira", debit: 50000, credit: 0, foreign }, { accountId: "grant", debit: 0, credit: 50000 }] },
+      { lockDate: null, accounts: kept, mode: "post" }
+    );
+
+  it("needs the amount in that currency on every line", () => {
+    expect(check({ currency: "NGN", amount: 100_000_000, rate: 2_000_000_000 })).toEqual([]);
+    const [problem] = check(null);
+    expect(problem).toMatchObject({ code: "ACCOUNT_CURRENCY", line: 1 });
+    expect(problem.message).toContain("1210 Naira account is kept in NGN");
+    expect(codes(check({ currency: "USD", amount: 63_500, rate: 1_270_000 }))).toEqual(["ACCOUNT_CURRENCY"]);
+  });
+
+  it("allows for a large transfer's rate being rounded to six places, and no more", () => {
+    const large = (debit: number) =>
+      codes(
+        validateJournal(
+          { date, lines: [{ accountId: "bank", debit, credit: 0, foreign: { currency: "USD", amount: 1_273_456_789, rate: 1_273_457 } }, { accountId: "grant", debit: 0, credit: debit }] },
+          { lockDate: null, accounts: kept, mode: "post" }
+        )
+      );
+    // 1,273,456,789 at 1.273457 is 999,999,834: £10m has £3.93 of rounding in its rate.
+    expect(large(1_000_000_000)).toEqual([]);
+    expect(large(1_000_000_500)).toEqual(["RATE_MISMATCH"]);
   });
 });

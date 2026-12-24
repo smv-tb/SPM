@@ -1,3 +1,4 @@
+import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
 import { formatPence, fromPence, sumPence, type Pence } from "@/lib/money";
 import type { ReportRow } from "./balance-sheet";
 
@@ -41,6 +42,10 @@ export interface RecStatementLine {
 
 export interface RecInput {
   asAt: string;
+  /** What the account is kept in, and so what every amount here is in but one. Omitted means sterling. */
+  currency?: string;
+  /** What the books hold it at in sterling. Omitted on a sterling account, where it is `booksBalance`. */
+  booksSterling?: Pence;
   booksBalance: Pence;
   /** Null when the statement files carry no balance and none was given. */
   statementBalance: Pence | null;
@@ -59,6 +64,8 @@ export interface RecInput {
 
 export interface BankReconciliationReport {
   asAt: string;
+  currency: string;
+  booksSterling: Pence;
   booksBalance: Pence;
   statementBalance: Pence | null;
   balanceSource: "STATEMENT" | "ENTERED" | null;
@@ -130,6 +137,8 @@ export function buildBankReconciliation(input: RecInput): BankReconciliationRepo
 
   return {
     asAt: input.asAt,
+    currency: input.currency ?? BASE_CURRENCY,
+    booksSterling: input.booksSterling ?? input.booksBalance,
     booksBalance: input.booksBalance,
     statementBalance: input.statementBalance,
     balanceSource: input.balanceSource,
@@ -190,15 +199,29 @@ export function bankReconciliationRows(report: BankReconciliationReport, owed = 
   return rows;
 }
 
-/** One sentence on whether the account reconciles, for the screen and the PDF. */
-export function bankReconciliationNote(report: BankReconciliationReport): string {
+/** "Amount", or "Amount (NGN)" when it is not pounds. */
+export const bankReconciliationColumn = (report: BankReconciliationReport, owed = false): string =>
+  `${owed ? "Owed" : "Amount"}${report.currency === BASE_CURRENCY ? "" : ` (${report.currency})`}`;
+
+/** What a foreign account stands at in the accounts, which are in sterling. Null on a sterling one. */
+export const bankReconciliationSterling = (report: BankReconciliationReport): string | null =>
+  report.currency === BASE_CURRENCY ? null : `In the accounts this balance is held at ${formatPence(report.booksSterling)}.`;
+
+/**
+ * One sentence on whether the account reconciles, for the screen and the PDF
+ * (whose fonts lack some currency signs, so it passes its own `money`).
+ */
+export function bankReconciliationNote(
+  report: BankReconciliationReport,
+  money: (amount: Pence) => string = (amount) => formatMoney(amount, report.currency)
+): string {
   switch (report.status) {
     case "AGREES":
       return "The statement and the books agree.";
     case "ITEMS_TO_POST":
       return "The balances agree once the statement lines listed are matched or posted.";
     case "DIFFERENCE":
-      return `${formatPence(Math.abs(report.difference!))} is unexplained. Check the opening balance, and that no statement is missing.`;
+      return `${money(Math.abs(report.difference!))} is unexplained. Check the opening balance, and that no statement is missing.`;
     case "NO_BALANCE":
       return "There is no statement balance for this date, so the books cannot be checked against one.";
   }
@@ -229,6 +252,6 @@ export function bankReconciliationCsv(
 ): Record<string, string>[] {
   return bankReconciliationRows(report, owed).map((row) => ({
     Item: row.label,
-    Amount: row.amounts[0] === null ? "" : fromPence(row.amounts[0]),
+    [bankReconciliationColumn(report)]: row.amounts[0] === null ? "" : fromPence(row.amounts[0]),
   }));
 }

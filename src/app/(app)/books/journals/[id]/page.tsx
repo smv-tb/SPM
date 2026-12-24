@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { toPence } from "@/lib/money";
+import { serializeLine } from "@/lib/accounting/serialize";
 import { ledgerDateKey } from "@/lib/accounting/dates";
 import { journalDocument, journalDocumentInclude, receiptMeta } from "@/lib/accounting/journal-receipts";
 import { lineNeedsReceipt, receiptRefusal } from "@/lib/accounting/receipts";
@@ -19,13 +20,16 @@ export default async function JournalPage({ params }: PageProps) {
   if (!hasPermission(session, "books:view")) redirect("/dashboard");
 
   const { id } = await params;
-  const [entry, accounts] = await Promise.all([
+  const [entry, accounts, companies] = await Promise.all([
     prisma.journalEntry.findUnique({
       where: { id },
       include: {
         lines: {
           orderBy: { lineNumber: "asc" },
-          include: { account: { select: { code: true, name: true, type: true } } },
+          include: {
+            account: { select: { code: true, name: true, type: true, connectedRole: true } },
+            connectedCompany: { select: { name: true } },
+          },
         },
         reversedBy: { select: { id: true, number: true } },
         createdBy: { select: { name: true } },
@@ -41,8 +45,13 @@ export default async function JournalPage({ params }: PageProps) {
     }),
     prisma.ledgerAccount.findMany({
       where: { isArchived: false },
-      select: { id: true, code: true, name: true, type: true },
+      select: { id: true, code: true, name: true, type: true, connectedRole: true },
       orderBy: { code: "asc" },
+    }),
+    prisma.connectedCompany.findMany({
+      where: { isArchived: false },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
     }),
   ]);
 
@@ -85,13 +94,9 @@ export default async function JournalPage({ params }: PageProps) {
     postedByName: entry.postedBy?.name ?? null,
     createdByName: entry.createdBy?.name ?? null,
     lines: entry.lines.map((line) => ({
-      id: line.id,
-      accountId: line.accountId,
+      ...serializeLine(line),
       accountCode: line.account.code,
       accountName: line.account.name,
-      description: line.description,
-      debit: toPence(line.debit),
-      credit: toPence(line.credit),
     })),
   };
 
@@ -99,6 +104,7 @@ export default async function JournalPage({ params }: PageProps) {
     <JournalDetailClient
       entry={detail}
       accounts={accounts}
+      companies={companies}
       canPost={hasPermission(session, "books:post")}
       receipts={receipts}
       currentUserId={session.user?.id ?? null}

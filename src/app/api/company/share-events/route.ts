@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { withErrorHandler } from "@/lib/api-errors";
 import { invalidRequest, requireBooks } from "@/lib/books-api";
 import { toLedgerDate } from "@/lib/accounting/dates";
-import { allotShares, cancelShares, transferShares } from "@/lib/companies-house/share-register-service";
+import { allotShares, cancelShares, subdivideShares, transferShares } from "@/lib/companies-house/share-register-service";
 import { serializeShareEvent } from "@/lib/companies-house/serialize";
 import { shareEventSchema } from "@/schemas/shares";
 
@@ -51,6 +51,8 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
         return transferShares(tx, { ...data, date }, guard.ctx.actor);
       case "CANCELLATION":
         return cancelShares(tx, { ...data, date }, guard.ctx.actor);
+      case "SUBDIVISION":
+        return subdivideShares(tx, { ...data, date }, guard.ctx.actor);
     }
   });
   return NextResponse.json(serializeShareEvent(event), { status: 201 });

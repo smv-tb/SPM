@@ -2,6 +2,7 @@ import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { AccountingError } from "@/lib/accounting/errors";
+import { logError } from "@/lib/log";
 import { isProjectArchivedError, PROJECT_ARCHIVED_MESSAGE } from "@/lib/project-scope";
 
 export function prismaErrorToMcp(error: unknown): McpError {
@@ -54,7 +55,10 @@ export async function tryCatchTool<T>(fn: () => Promise<T>): Promise<T> {
     if (error instanceof AccountingError) {
       throw new McpError(ErrorCode.InvalidParams, `${error.message} (${error.code})`, { code: error.code, problems: error.problems });
     }
-    throw prismaErrorToMcp(error);
+    const mcp = prismaErrorToMcp(error);
+    // The caller only learns "internal error"; the log keeps what really happened.
+    if (mcp.code === ErrorCode.InternalError) logError("hermes", "tool failed", error);
+    throw mcp;
   }
 }
 

@@ -12,6 +12,7 @@
  */
 
 import type { Pence } from "@/lib/money";
+import { BASE_CURRENCY, stripCurrency } from "@/lib/currency";
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 
@@ -21,10 +22,13 @@ export const STATEMENT_FIELDS = [
   "sortCode",
   "accountNumber",
   "description",
+  "details",
   "debit",
   "credit",
   "amount",
+  "direction",
   "balance",
+  "currency",
 ] as const;
 export type StatementField = (typeof STATEMENT_FIELDS)[number];
 
@@ -33,8 +37,11 @@ export type StatementField = (typeof STATEMENT_FIELDS)[number];
  * either as separate money-out and money-in columns (Lloyds' bank export) or
  * as one signed column (most credit card exports) — never both.
  */
-export function requiredFields(profile: Pick<ImportProfile, "columns">): readonly StatementField[] {
-  return profile.columns.amount ? ["date", "description", "amount"] : ["date", "description", "debit", "credit"];
+export function requiredFields(profile: Pick<ImportProfile, "columns" | "amountSign">): readonly StatementField[] {
+  if (!profile.columns.amount) return ["date", "description", "debit", "credit"];
+  return profile.amountSign === "BY_COLUMN"
+    ? ["date", "description", "amount", "direction"]
+    : ["date", "description", "amount"];
 }
 
 export const FIELD_LABEL: Record<StatementField, string> = {
@@ -43,13 +50,28 @@ export const FIELD_LABEL: Record<StatementField, string> = {
   sortCode: "Sort code",
   accountNumber: "Account number",
   description: "Description",
+  details: "More description",
   debit: "Money out",
   credit: "Money in",
   amount: "Amount (one column)",
+  direction: "In or out",
   balance: "Balance",
+  currency: "Currency",
 };
 
-export const DATE_FORMATS = ["DD/MM/YYYY", "YYYY-MM-DD", "MM/DD/YYYY"] as const;
+export const DATE_FORMATS = [
+  "DD/MM/YYYY",
+  "DD-MM-YYYY",
+  "DD.MM.YYYY",
+  "DD/MM/YY",
+  "DD MMM YYYY",
+  "YYYY-MM-DD",
+  "YYYY/MM/DD",
+  "YYYYMMDD",
+  "MM/DD/YYYY",
+  "MM/DD/YY",
+  "MMM DD YYYY",
+] as const;
 export type DateFormat = (typeof DATE_FORMATS)[number];
 
 /** UK writes 1,234.56; much of the EU writes 1.234,56. Never inferred. */
@@ -59,10 +81,18 @@ export type NumberFormat = (typeof NUMBER_FORMATS)[number];
 /**
  * What a positive number in a single amount column means. Banks write money
  * received as positive; card statements usually write a purchase as positive.
+ * BY_COLUMN means another column says which (Debit/Credit, DR/CR).
  * Never inferred: with one amount column it must be chosen.
  */
-export const AMOUNT_SIGNS = ["IN_POSITIVE", "OUT_POSITIVE"] as const;
+export const AMOUNT_SIGNS = ["IN_POSITIVE", "OUT_POSITIVE", "BY_COLUMN"] as const;
 export type AmountSign = (typeof AMOUNT_SIGNS)[number];
+
+/** What separates the columns; null in a profile means "work it out". */
+export const DELIMITERS = [",", ";", "\t", "|"] as const;
+export type Delimiter = (typeof DELIMITERS)[number];
+
+/** How far down a file the column headings are looked for. */
+export const HEADING_SEARCH_ROWS = 50;
 
 export interface ImportProfile {
   /** Header name for each field; null when the file has no such column. */
@@ -76,6 +106,11 @@ export interface ImportProfile {
    * its sign turned: money we owe is a negative balance, as in the books.
    */
   balanceOwed?: boolean;
+  /** The money-out column is written with a minus sign. */
+  outNegative?: boolean;
+  delimiter?: Delimiter | null;
+  /** Row the headings are on, from 1, not counting blank rows; 0 when the file has none; null to find them. */
+  headingRow?: number | null;
 }
 
 /** Lloyds' statement export, as the business's own file headers it. */
@@ -94,6 +129,9 @@ export const LLOYDS_PROFILE: ImportProfile = {
   numberFormat: "UK",
   amountSign: null,
   balanceOwed: false,
+  outNegative: false,
+  delimiter: null,
+  headingRow: null,
 };
 
 /**
@@ -119,6 +157,34 @@ export const CARD_PROFILE: ImportProfile = {
   numberFormat: "UK",
   amountSign: "OUT_POSITIVE",
   balanceOwed: false,
+  outNegative: false,
+  delimiter: null,
+  headingRow: null,
+};
+
+/**
+ * A foreign bank's file, before anyone has seen one: nothing is mapped, so the
+ * import screen asks for every column instead of guessing at a layout.
+ */
+export const UNKNOWN_PROFILE: ImportProfile = {
+  columns: {
+    date: null,
+    type: null,
+    sortCode: null,
+    accountNumber: null,
+    description: null,
+    debit: null,
+    credit: null,
+    amount: null,
+    balance: null,
+  },
+  dateFormat: "DD/MM/YYYY",
+  numberFormat: "UK",
+  amountSign: null,
+  balanceOwed: false,
+  outNegative: false,
+  delimiter: null,
+  headingRow: null,
 };
 
 /** Reads a stored profile, falling back to `fallback` (Lloyds) for anything missing or malformed. */
@@ -139,6 +205,12 @@ export function profileFrom(stored: unknown, fallback: ImportProfile = LLOYDS_PR
         ? null
         : (fallback.amountSign ?? null),
     balanceOwed: typeof value.balanceOwed === "boolean" ? value.balanceOwed : (fallback.balanceOwed ?? false),
+    outNegative: value.outNegative === true,
+    delimiter: DELIMITERS.includes(value.delimiter as Delimiter) ? (value.delimiter as Delimiter) : null,
+    headingRow:
+      Number.isInteger(value.headingRow) && value.headingRow! >= 0 && value.headingRow! <= HEADING_SEARCH_ROWS
+        ? value.headingRow!
+        : null,
   };
 }
 
@@ -171,10 +243,10 @@ export function decodeStatement(bytes: Uint8Array): { text: string; encoding: "u
   }
 }
 
-/** Comma, tab or semicolon: whichever splits the header line most. */
-export function detectDelimiter(text: string): "," | "\t" | ";" {
-  const header = text.split(/\r?\n/, 1)[0] ?? "";
-  const counts = ([",", "\t", ";"] as const).map((d) => [d, header.split(d).length - 1] as const);
+/** Comma, tab, semicolon or bar: whichever splits the first line that has any of them most. */
+export function detectDelimiter(text: string): Delimiter {
+  const header = text.split(/\r?\n/).find((l) => /[,;\t|]/.test(l)) ?? "";
+  const counts = DELIMITERS.map((d) => [d, header.split(d).length - 1] as const);
   const best = counts.reduce((a, b) => (b[1] > a[1] ? b : a));
   return best[1] > 0 ? best[0] : ",";
 }
@@ -239,21 +311,39 @@ function clean(value: string | undefined): string {
   return (value ?? "").trim().replace(/^'/, "").trim();
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+
+/** How each format is written, and which part is which. */
+const DATE_PATTERNS: Record<DateFormat, { re: RegExp; order: "DMY" | "MDY" | "YMD" }> = {
+  "DD/MM/YYYY": { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, order: "DMY" },
+  "DD-MM-YYYY": { re: /^(\d{1,2})-(\d{1,2})-(\d{4})$/, order: "DMY" },
+  "DD.MM.YYYY": { re: /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/, order: "DMY" },
+  "DD/MM/YY": { re: /^(\d{1,2})\/(\d{1,2})\/(\d{2})$/, order: "DMY" },
+  "DD MMM YYYY": { re: new RegExp(`^(\\d{1,2})[ /-]${MONTH_NAME}[ /-](\\d{4}|\\d{2})$`, "i"), order: "DMY" },
+  "YYYY-MM-DD": { re: /^(\d{4})-(\d{1,2})-(\d{1,2})$/, order: "YMD" },
+  "YYYY/MM/DD": { re: /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/, order: "YMD" },
+  YYYYMMDD: { re: /^(\d{4})(\d{2})(\d{2})$/, order: "YMD" },
+  "MM/DD/YYYY": { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, order: "MDY" },
+  "MM/DD/YY": { re: /^(\d{1,2})\/(\d{1,2})\/(\d{2})$/, order: "MDY" },
+  "MMM DD YYYY": { re: new RegExp(`^${MONTH_NAME}[ /-](\\d{1,2}),?[ /-](\\d{4}|\\d{2})$`, "i"), order: "MDY" },
+};
+/** A time after the date is the bank's detail, not ours: the day is as the bank wrote it. */
+const TIME = /[T ,]\s?\d{1,2}:\d{2}(:\d{2}(\.\d{1,9})?)?\s?([AP]M)?\s?(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$/i;
+
 /** A calendar date in the given format, as "YYYY-MM-DD", or null if it is not one. */
 export function parseStatementDate(value: string, format: DateFormat): string | null {
   const v = clean(value);
-  let day: number, month: number, year: number;
-  let m: RegExpExecArray | null;
-  if (format === "YYYY-MM-DD") {
-    m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(v);
-    if (!m) return null;
-    [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  } else {
-    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
-    if (!m) return null;
-    [day, month, year] =
-      format === "DD/MM/YYYY" ? [Number(m[1]), Number(m[2]), Number(m[3])] : [Number(m[2]), Number(m[1]), Number(m[3])];
-  }
+  if (v.length > 60) return null;
+  const { re, order } = DATE_PATTERNS[format];
+  const m = re.exec(v.replace(TIME, "").trim());
+  if (!m) return null;
+  const part = (letter: string) => {
+    const text = m[order.indexOf(letter) + 1];
+    if (letter === "M" && !/^\d/.test(text)) return MONTHS.indexOf(text.slice(0, 3).toLowerCase()) + 1;
+    return letter === "Y" && text.length === 2 ? 2000 + Number(text) : Number(text);
+  };
+  const [year, month, day] = [part("Y"), part("M"), part("D")];
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
     return null; // 31/02 and friends
@@ -261,16 +351,32 @@ export function parseStatementDate(value: string, format: DateFormat): string | 
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** The formats that read every one of these dates; more than one means the file cannot say which. */
+export function dateFormatsThatFit(values: string[]): DateFormat[] {
+  const filled = values.filter((v) => clean(v));
+  return filled.length === 0 ? [] : DATE_FORMATS.filter((f) => filled.every((v) => parseStatementDate(v, f) !== null));
+}
+
 /**
  * An amount in the given number format to pence. Blank is null (no amount in
- * that column). "£", spaces and thousands separators are accepted only where
+ * that column). The account's own currency mark ("£"), spaces and thousands separators are accepted only where
  * they belong to the chosen format; anything else is undefined (invalid).
+ * Brackets and a minus written last are negatives: "(12.50)", "12.50-".
  */
-export function parseStatementAmount(value: string, format: NumberFormat): Pence | null | undefined {
-  let v = clean(value).replace(/^£\s*/, "").replace(/^(-)£\s*/, "$1").replace(/\s/g, "");
+export function parseStatementAmount(
+  value: string,
+  format: NumberFormat,
+  currency: string = BASE_CURRENCY
+): Pence | null | undefined {
+  let v = clean(value).replace(/\u2212/g, "-");
+  if (/^\(.*\)$/.test(v)) v = `-${v.slice(1, -1).trim()}`;
+  else if (/\d\s*-$/.test(v)) v = `-${v.slice(0, -1).trim()}`;
+  v = stripCurrency(v, currency).replace(/\s/g, "");
   if (v === "") return null;
   // Lloyds drops the leading zero on amounts under £1: ".47", "-.73".
   v = format === "UK" ? v.replace(/^(-?)\.(?=\d)/, "$10.") : v.replace(/^(-?),(?=\d)/, "$10,");
+  // Noughts beyond the second place change nothing: "1250.5000".
+  v = v.replace(format === "UK" ? /(\.\d\d)0+$/ : /(,\d\d)0+$/, "$1");
   if (format === "UK") {
     if (!/^-?\d{1,3}(,\d{3})*(\.\d{1,2})?$|^-?\d+(\.\d{1,2})?$/.test(v)) return undefined;
     v = v.replace(/,/g, "");
@@ -284,6 +390,19 @@ export function parseStatementAmount(value: string, format: NumberFormat): Pence
   if (!Number.isSafeInteger(pence)) return undefined;
   return negative ? -pence : pence;
 }
+
+/** An amount with any DR or CR beside it, which says which way the money went. */
+function readAmount(value: string, format: NumberFormat, currency?: string) {
+  const v = clean(value);
+  const m = /^(CR|DR)\b\.?\s*|\s*(CR|DR)\.?$/i.exec(v);
+  const mark = m ? ((m[1] ?? m[2]).toUpperCase() as "CR" | "DR") : null;
+  const parsed = parseStatementAmount(m ? v.replace(m[0], "") : v, format, currency);
+  // "-5 DR" says it twice, and "DR" alone says nothing.
+  return { value: mark && (parsed == null || parsed < 0) ? undefined : parsed, mark };
+}
+
+const OUT_WORDS = new Set(["D", "DR", "DBIT", "DEBIT", "OUT", "MONEY OUT", "WITHDRAWAL", "PAID OUT", "-"]);
+const IN_WORDS = new Set(["C", "CR", "CRDT", "CREDIT", "IN", "MONEY IN", "DEPOSIT", "PAID IN", "+"]);
 
 export function normaliseSortCode(value: string): string {
   return clean(value).replace(/[\s-]/g, "");
@@ -301,7 +420,7 @@ export function normaliseDescription(value: string): string {
 // ── Lines ───────────────────────────────────────────────────────────────────
 
 export interface ParsedLine {
-  /** 1-based row in the file, counting the header as row 1. */
+  /** 1-based row in the file, not counting blank rows. */
   row: number;
   date: string | null;
   type: string | null;
@@ -317,12 +436,123 @@ export interface ColumnProblem {
   message: string;
 }
 
+const isValue = (cell: string) =>
+  (/\d/.test(cell) && !/[A-Za-z]/.test(cell)) || DATE_FORMATS.some((f) => parseStatementDate(cell, f) !== null);
+
+const headingText = (cell: string) => cell.replace(/^\uFEFF/, "").trim();
+const headingKey = (cell: string) => headingText(cell).toLowerCase();
+
+/** A name for every column: blank headings are numbered and repeated ones told apart, so each can be chosen. */
+export function columnNames(row: string[]): string[] {
+  const used = new Set<string>();
+  return row.map((cell, i) => {
+    const text = headingText(cell) || `Column ${i + 1}`;
+    let name = text;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${text} (${n})`;
+    used.add(name.toLowerCase());
+    return name;
+  });
+}
+
+/**
+ * Where the column headings are, or -1 when the profile says there are none.
+ * A row someone chose is used as it is. Otherwise it is the first row holding
+ * every column the profile needs; failing that the first row, unless it cannot
+ * be headings (some banks print the customer, period and balances above them),
+ * and then the first that can be and has a dated row under it. With no such
+ * row it is the first again, whose columns then fail to match, loudly.
+ */
+export function headingRow(rows: string[][], profile?: ImportProfile): number {
+  if (profile?.headingRow === 0) return -1;
+  if (profile?.headingRow) return Math.min(profile.headingRow, rows.length) - 1;
+  const top = rows.slice(0, HEADING_SEARCH_ROWS);
+  if (profile) {
+    const wanted = requiredFields(profile).map((f) => profile.columns[f]?.trim().toLowerCase());
+    const at = wanted.every(Boolean)
+      ? top.findIndex((row) => {
+          const names = columnNames(row).map(headingKey);
+          return wanted.every((w) => names.includes(w!));
+        })
+      : -1;
+    if (at >= 0) return at;
+  }
+  const couldBe = (row: string[]) => {
+    const filled = row.map(clean).filter(Boolean);
+    return filled.length >= 3 && !filled.some(isValue);
+  };
+  if (rows.length === 0 || couldBe(rows[0])) return 0;
+  const at = top.findIndex(
+    (row, i) =>
+      couldBe(row) && (rows[i + 1] ?? []).some((c) => DATE_FORMATS.some((f) => parseStatementDate(c, f) !== null))
+  );
+  return Math.max(at, 0);
+}
+
+/** Headings banks commonly use, most telling first. */
+const COMMON_HEADINGS: Partial<Record<StatementField, string[]>> = {
+  date: ["transaction date", "txn date", "trans date", "trans. date", "date", "posting date", "posted date", "booking date", "completed date", "value date"],
+  description: ["transaction description", "description", "remarks", "narration", "narrative", "details", "transaction details", "particulars", "memo", "reference", "name"],
+  debit: ["debit amount", "debit", "debits", "money out", "paid out", "withdrawal", "withdrawals", "out"],
+  credit: ["credit amount", "credit", "credits", "money in", "paid in", "deposit", "deposits", "in"],
+  amount: ["amount", "transaction amount"],
+  balance: ["balance", "running balance", "closing balance", "available balance"],
+};
+
+/**
+ * A first go at which column is which, from headings banks commonly use. Only
+ * ever a starting point shown on the import screen for someone to check, and
+ * never what a positive amount means: that has to be chosen.
+ */
+export function suggestColumns(header: string[]): ImportProfile["columns"] {
+  const names = header.map(headingKey);
+  const find = (field: StatementField) => {
+    const known = COMMON_HEADINGS[field]?.find((h) => names.includes(h));
+    return known === undefined ? null : header[names.indexOf(known)];
+  };
+  const [debit, credit] = [find("debit"), find("credit")];
+  const both = debit !== null && credit !== null;
+  return {
+    ...UNKNOWN_PROFILE.columns,
+    date: find("date"),
+    description: find("description"),
+    debit: both ? debit : null,
+    credit: both ? credit : null,
+    amount: both ? null : find("amount"),
+    balance: find("balance"),
+  };
+}
+
+/**
+ * How many of the data rows are the statement's lines. Totals and small print
+ * after the last dated row are not, but a row there with anything in an amount
+ * column still counts, so that it is reported and never quietly lost.
+ */
+export function lineRowCount(
+  rows: string[][],
+  index: Partial<Record<StatementField, number>>,
+  dateFormat: DateFormat
+): number {
+  const has = (row: string[], field: StatementField) => index[field] !== undefined && clean(row[index[field]!]) !== "";
+  const dated = (row: string[]) => index.date !== undefined && parseStatementDate(row[index.date] ?? "", dateFormat) !== null;
+  if (!rows.some(dated)) return rows.length;
+  let count = rows.length;
+  while (count > 0) {
+    const row = rows[count - 1];
+    if (dated(row) || has(row, "debit") || has(row, "credit") || has(row, "amount")) break;
+    count--;
+  }
+  return count;
+}
+
+/** Optional columns that change what a line says or checks: once mapped, a file without one is a problem. */
+const MUST_MATCH: readonly StatementField[] = ["details", "currency"];
+
 /** Which header each field maps to, checking the required ones exist. */
 export function resolveColumns(
   header: string[],
   profile: ImportProfile
 ): { index: Partial<Record<StatementField, number>>; problems: ColumnProblem[] } {
-  const trimmed = header.map((h) => h.replace(/^﻿/, "").trim().toLowerCase());
+  const trimmed = columnNames(header).map(headingKey);
   const index: Partial<Record<StatementField, number>> = {};
   const problems: ColumnProblem[] = [];
   const required = requiredFields(profile);
@@ -331,7 +561,7 @@ export function resolveColumns(
     if (!name) continue;
     const at = trimmed.indexOf(name.trim().toLowerCase());
     if (at >= 0) index[field] = at;
-    else if (required.includes(field)) {
+    else if (required.includes(field) || MUST_MATCH.includes(field)) {
       problems.push({ field, message: `No "${name}" column for ${FIELD_LABEL[field].toLowerCase()}` });
     }
   }
@@ -365,7 +595,9 @@ export function buildLines(
   rows: string[][],
   index: Partial<Record<StatementField, number>>,
   profile: ImportProfile,
-  account: { sortCode: string | null; accountNumber: string | null }
+  account: { sortCode: string | null; accountNumber: string | null; currency?: string },
+  /** The row the first of these is on. */
+  firstRow = 2
 ): ParsedLine[] {
   if (rows.length > MAX_STATEMENT_LINES) {
     throw new StatementFileError(`The file has more than ${MAX_STATEMENT_LINES.toLocaleString("en-GB")} lines`);
@@ -378,35 +610,54 @@ export function buildLines(
     const date = parseStatementDate(rawDate, profile.dateFormat);
     if (!date) errors.push(`"${clean(rawDate)}" is not a ${profile.dateFormat} date`);
 
+    const read = (field: StatementField) => readAmount(cell(row, field), profile.numberFormat, account.currency);
     let amount: Pence | null = null;
     if (index.amount !== undefined) {
-      // One signed column: the profile says which way round the sign is.
-      const signed = parseStatementAmount(cell(row, "amount"), profile.numberFormat);
-      if (signed === undefined) errors.push(`"${clean(cell(row, "amount"))}" is not an amount`);
-      else if (signed === null || signed === 0) errors.push("Has no amount");
-      else amount = profile.amountSign === "OUT_POSITIVE" ? -signed : signed;
+      // One column: a DR or CR beside the amount, another column, or the
+      // profile says which way round it is.
+      const { value, mark } = read("amount");
+      if (value === undefined) errors.push(`"${clean(cell(row, "amount"))}" is not an amount`);
+      else if (value === null || value === 0) errors.push("Has no amount");
+      else if (profile.amountSign === "BY_COLUMN") {
+        const word = clean(cell(row, "direction")).toUpperCase();
+        const out = OUT_WORDS.has(word);
+        if (!out && !IN_WORDS.has(word)) errors.push(`"${clean(cell(row, "direction"))}" does not say money in or out`);
+        else if ((value < 0 && !out) || (mark && (mark === "DR") !== out)) errors.push(`The amount's sign disagrees with "${word}"`);
+        else amount = out ? -Math.abs(value) : value;
+      } else if (mark) amount = mark === "DR" ? -value : value;
+      else amount = profile.amountSign === "OUT_POSITIVE" ? -value : value;
     } else {
-      const debit = parseStatementAmount(cell(row, "debit"), profile.numberFormat);
-      const credit = parseStatementAmount(cell(row, "credit"), profile.numberFormat);
-      if (debit === undefined) errors.push(`"${clean(cell(row, "debit"))}" is not an amount`);
-      if (credit === undefined) errors.push(`"${clean(cell(row, "credit"))}" is not an amount`);
-      if (debit !== undefined && credit !== undefined) {
-        const out = debit ?? 0;
-        const into = credit ?? 0;
+      const debit = read("debit");
+      const credit = read("credit");
+      if (debit.value === undefined) errors.push(`"${clean(cell(row, "debit"))}" is not an amount`);
+      if (credit.value === undefined) errors.push(`"${clean(cell(row, "credit"))}" is not an amount`);
+      if (debit.value !== undefined && credit.value !== undefined) {
+        const out = debit.value ? (profile.outNegative ? -debit.value : debit.value) : 0;
+        const into = credit.value ?? 0;
         if (out !== 0 && into !== 0) errors.push("Has both money in and money out");
         else if (out === 0 && into === 0) errors.push("Has no amount");
-        else if (out < 0 || into < 0) errors.push("Amounts in the in/out columns should not be negative");
+        else if (debit.mark === "CR" || credit.mark === "DR") errors.push("CR or DR is in the wrong column");
+        else if (out < 0)
+          errors.push(profile.outNegative ? "Money out has no minus sign" : "Money out has a minus sign");
+        else if (into < 0) errors.push("Money in should not be negative");
         else amount = into > 0 ? into : -out;
       }
     }
 
     let balance: Pence | null = null;
     if (index.balance !== undefined) {
-      const parsed = parseStatementAmount(cell(row, "balance"), profile.numberFormat);
-      if (parsed === undefined) errors.push(`"${clean(cell(row, "balance"))}" is not a balance`);
+      const { value, mark } = read("balance");
+      if (value === undefined) errors.push(`"${clean(cell(row, "balance"))}" is not a balance`);
       // What we owe is held negative, so each balance still follows from the last.
       // (Nothing owed is plain zero, not minus zero.)
-      else balance = parsed !== null && parsed !== 0 && profile.balanceOwed ? -parsed : parsed;
+      else if (value) balance = (mark ? mark === "DR" : profile.balanceOwed) ? -value : value;
+      else balance = value;
+    }
+
+    if (index.currency !== undefined) {
+      const currency = clean(cell(row, "currency")).toUpperCase();
+      const own = account.currency ?? BASE_CURRENCY;
+      if (currency && currency !== own) errors.push(`Is in ${currency}, and this account is in ${own}`);
     }
 
     if (index.sortCode !== undefined && account.sortCode !== null) {
@@ -418,11 +669,11 @@ export function buildLines(
       if (number && number !== account.accountNumber) errors.push("The account number is not this account's");
     }
 
-    const description = cell(row, "description").trim();
+    const description = [cell(row, "description").trim(), cell(row, "details").trim()].filter(Boolean).join(" ");
     if (!description) errors.push("Has no description");
     const type = clean(cell(row, "type")) || null;
 
-    return { row: i + 2, date, type, description, amount, balance, errors };
+    return { row: i + firstRow, date, type, description, amount, balance, errors };
   });
 }
 

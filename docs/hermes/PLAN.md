@@ -79,17 +79,17 @@ Do S4.1–S4.6 as written there. On top of that:
 
 *Done 2026-12-15 (branch `feat/hermes-scoped-tokens`).* As built: `ApiToken` (migration `_add_api_tokens`, token `svp_<8 hex>_<64 hex>`, SHA-256 stored, scopes and address list fixed at issue, revocation final by trigger); `src/hermes/scopes.ts` maps every tool to one of `read`, `projects:write`, `funding:write`, `funding:delete`, `books:draft`, `books:post`, `users:manage` (`journal_create` also needs `books:post` to post); the server lists only tools the token's scopes allow and refuses the rest (`scope_missing`). The env switches `HERMES_ALLOW_BOOKS_WRITES` and `HERMES_ALLOW_USER_WRITES` stay as server-wide off switches on top of the scopes. The audit actor is `hermes:<token name>` (`hermesActor()`, which reads the calling token from async storage; `HERMES_ACTOR` is gone). Sessions are bound to their token, at most 10 per token (the longest idle is closed). Screen: `/settings/admin/api-tokens`; routes `/api/api-tokens` (create needs step-up). The legacy `HERMES_API_TOKEN` still works with `read`, `projects:write`, `funding:write` only. *Not done:* the alert on every user write (H3.2), per-token project lists, dropping a revoked token's open sessions at once (they stop working the moment it is revoked, and are swept when idle).
 - [x] **H3.1** *(scopes done 2026-12-15 as above, without a separate `books:read`; interim gate done 2026-12-10: `HERMES_ALLOW_BOOKS_WRITES`, `BOOKS_WRITE_TOOLS` in `src/hermes/tool-policy.ts`; the scopes themselves wait for S4)* Books scopes: `books:read` (reports, journals, reconciliation view), `books:draft` (draft journals and later draft invoices/bills), and `books:post` (post, reconcile, unreconcile, auto-reconcile). `books:post` is never granted by default, which meets the accounting roadmap's rule. Until then, gate `post: true`, `journal_post` and the `reconciliation_*` writes behind `HERMES_ALLOW_BOOKS_WRITES=true` (default off), and say so in the instructions.
-- [ ] **H3.2** `users:manage` tools (create, re-role, reset, deactivate, delete) refuse unless the token has the scope, **and** fire `alertInBackground` for every one, not only admin grants. This is the Hermes counterpart of step-up.
-- [ ] **H3.3** Last-admin checks move inside the transaction, with the user rows locked (`SELECT … FOR UPDATE`).
+- [x] **H3.2** *(done 2026-12-24: every Hermes user create/change/delete fires `hermes.user_changed`, named by the token, after commit; a change that changed nothing does not)* `users:manage` tools (create, re-role, reset, deactivate, delete) refuse unless the token has the scope, **and** fire `alertInBackground` for every one, not only admin grants. This is the Hermes counterpart of step-up.
+- [x] **H3.3** *(done 2026-12-24; also counts only active admins on delete, which let the last active admin be deleted while an inactive one existed)* Last-admin checks move inside the transaction, with the user rows locked (`SELECT … FOR UPDATE`).
 
 ### H4: Read coverage of the books (`books:read`)
 These are thin wrappers over the existing query modules. No new rules.
-- [ ] **H4.1** `report_trial_balance`, `report_profit_and_loss`, `report_balance_sheet` (`ReportRow[]`, the same rows as the screen/CSV/PDF), `report_account_ledger`.
-- [ ] **H4.2** `report_aged_debtors`, `report_aged_creditors` (as-at date).
+- [x] **H4.1** `report_trial_balance`, `report_profit_and_loss`, `report_balance_sheet` (`ReportRow[]`, the same rows as the screen/CSV/PDF), `report_account_ledger`.
+- [x] **H4.2** `report_aged_debtors`, `report_aged_creditors` (as-at date).
 - [x] **H4.3** `receipts_missing` (from `receipts-query.ts`). Landed with v0.3.2.
-- [ ] **H4.4** `vat_return_preview` (read only; filing stays human).
-- [ ] **H4.5** `invoice_list/get`, `bill_list/get`, `contact_list/get` with `amountDue` from the serializers. No bank numbers beyond `maskNumber`.
-- [ ] **H4.6** `funding_cash_flow`, `funding_variance` (`?by=`), `dashboard_summary`, all through `src/lib/funding.ts` / `variance.ts`.
+- [x] **H4.4** `vat_return_preview` (read only; filing stays human).
+- [x] **H4.5** `invoice_list/get`, `bill_list/get`, `contact_list/get` with `amountDue` from the serializers. No bank numbers beyond `maskNumber`. *(Contacts leave out `notes`; bill attachments are names only.)*
+- [x] **H4.6** `funding_cash_flow`, `funding_variance` (`?by=`), `dashboard_summary`, all through `src/lib/funding.ts` / `variance.ts`. *(The route logic moved to `src/lib/cash-flow.ts` and `src/lib/variance-query.ts`, which both the web routes and Hermes call. Each needs a `projectId` when more than one project is active, rather than adding projects together.)*
 
 ### H5: Drafting, with posting left to people (`books:draft`)
 Roadmap 10.1: Hermes prepares, a person approves on the web (with separation of duties and step-up where those apply).
@@ -97,14 +97,21 @@ Roadmap 10.1: Hermes prepares, a person approves on the web (with separation of 
 - [ ] **H5.2** No approve, void, allocate or reverse tools. Write the reason in the instructions so an agent doesn't go looking for them.
 
 ### H6: Project scope and lifecycle
-- [ ] **H6.1** Every row from a project-owned list carries `projectId`. When more than one active project exists and no `projectId` is given, results also carry a `scope: "all-projects"` marker. `hermes_search` takes `projectId` and returns it on each hit.
+- [ ] **H6.1** *(partly done 2026-12-24: `hermes_search` takes `projectId` and returns it on every project-owned hit; list rows and the `scope` marker are still open)* Every row from a project-owned list carries `projectId`. When more than one active project exists and no `projectId` is given, results also carry a `scope: "all-projects"` marker. `hermes_search` takes `projectId` and returns it on each hit.
 - [ ] **H6.2** `project_create` (optionally from a template), `project_archive`, `project_restore` through `src/lib/projects.ts` (audited). Delete stays web-only (Admin + step-up).
-- [ ] **H6.3** Mark `hermes_project_first` deprecated in its description; remove it one release later.
+- [x] **H6.3** *(description marked deprecated 2026-12-24; removal still due a release later)* Mark `hermes_project_first` deprecated in its description; remove it one release later.
 
 ### H7: Operations
-- [ ] **H7.1** Per-call structured log: tool, token name (after S4), duration, ok/error code, never arguments. Use `logInfo` so S3.5 redaction applies.
+- [x] **H7.1** *(done 2026-12-24 in `server.ts`: `logInfo("hermes", …)` with tool, token name, ms and outcome code. Unexpected errors are logged with an `errorId` that the client gets instead of the raw message, and `tryCatchTool` now logs the errors it turns into "internal error")* Per-call structured log: tool, token name (after S4), duration, ok/error code, never arguments. Use `logInfo` so S3.5 redaction applies.
 - [ ] **H7.2** S4.4 session binding and cap; log the number of live sessions at sweep time.
-- [ ] **H7.3** `audit_list` (read, `books:read` or an `audit:read` scope): filter by entity, actor and date, so an agent can explain who changed what.
+- [x] **H7.3** *(done 2026-12-24 with a new sensitive scope `audit:read`; plain `read` does not see it)* `audit_list` (read, `books:read` or an `audit:read` scope): filter by entity, actor and date, so an agent can explain who changed what.
+
+### H8: Transport hardening (2026-12-24)
+- [x] **H8.1** `/api/hermes` reads at most 1 MiB of request body (declared or streamed), after authentication; more is a 413.
+- [x] **H8.2** Tool arguments that are not an object are refused with -32602 before any handler runs.
+- [x] **H8.3** List pagination falls back to the default for a non-number or negative `limit` (it reached Prisma as NaN or a backwards `take`); `user_list` refuses an unknown `role`, and the user tools' schemas list the role enum.
+
+Checked by `prisma/checks/hermes-reads.ts` (in `yarn test:db`), `src/hermes/__tests__/user-writes.test.ts` and `route-body-limit.test.ts`.
 
 ### Later / maybe
 - MCP **resources** for slow-changing context (chart of accounts, a project's phase/milestone tree) and **prompts** for routines such as month-end checks. Worth it once a client uses them.
