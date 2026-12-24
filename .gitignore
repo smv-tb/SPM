@@ -61,8 +61,6 @@ pnpm-debug.log*
 /AGENTS.md
 /CLAUDE.md
 /docs/*/ROADMAP.md
-/tests/
-/playwright.config.ts
 /scripts/check-users.ts
 /scripts/remove-resource.ts
 /scripts/parse-ods.ts
