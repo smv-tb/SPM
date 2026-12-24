@@ -10,6 +10,7 @@ import { loadBankReconciliation } from "./bank-reconciliation-query";
 import { loadAgedDebtors } from "./aged-debtors-query";
 import { loadAgedCreditors } from "./aged-creditors-query";
 import { loadVatReturnContext } from "./vat-returns";
+import { loadForeignBalances, loadRuns } from "./revaluation-query";
 import { loadConnectedFacts } from "./connected-schedule-query";
 import {
   buildChecklist,
@@ -125,7 +126,7 @@ export async function loadYearEndFacts(
   const end = toLedgerDate(year.end);
   const inYear = { gte: start, lte: end };
 
-  const [tb, banks, drafts, suspense, openingAdjustments, debtors, creditors, assets, schedules, tax, vat, connected] = await Promise.all([
+  const [tb, banks, drafts, suspense, openingAdjustments, debtors, creditors, assets, schedules, tax, vat, connected, foreign, runs] = await Promise.all([
     loadTrialBalance(db, end),
     db.bankAccount.findMany({ where: { isArchived: false }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     Promise.all([
@@ -151,6 +152,8 @@ export async function loadYearEndFacts(
     }),
     loadVatReturnContext(db),
     loadConnectedFacts(db, year),
+    loadForeignBalances(db, end),
+    loadRuns(db, end),
   ]);
 
   const recs = await Promise.all(banks.map((b) => loadBankReconciliation(db, b.id, end)));
@@ -178,6 +181,13 @@ export async function loadYearEndFacts(
     today,
     trialBalance: { balanced: tb.balanced, totalDebit: tb.totalDebit, totalCredit: tb.totalCredit },
     bankAccounts,
+    foreignBalances: foreign.map((b) => ({
+      name: b.name,
+      currency: b.currency,
+      foreign: b.foreign,
+      sterling: b.sterling,
+      rate: runs.find((r) => r.currency === b.currency)?.rate ?? null,
+    })),
     drafts: { journals: drafts[0], invoices: drafts[1], creditNotes: drafts[2], bills: drafts[3] },
     suspense,
     openingAdjustments,

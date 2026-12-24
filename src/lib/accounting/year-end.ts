@@ -1,4 +1,4 @@
-import { BASE_CURRENCY, formatMoney } from "@/lib/currency";
+import { BASE_CURRENCY, formatMoney, formatRate, toSterling, type RateMicros } from "@/lib/currency";
 import { formatPence, sumPence, type Pence } from "@/lib/money";
 
 /**
@@ -17,6 +17,7 @@ export const CHECK_KEYS = [
   "year_ended",
   "trial_balance",
   "bank_reconciled",
+  "foreign_balances_revalued",
   "no_drafts",
   "suspense_zero",
   "opening_adjustments_zero",
@@ -78,12 +79,23 @@ export interface BankAccountFact {
   lastLineDate: string | null;
 }
 
+/** A balance held in another currency at the year end, and the closing rate last recorded for that day. */
+export interface ForeignFact {
+  name: string;
+  currency: string;
+  foreign: number;
+  sterling: Pence;
+  rate: RateMicros | null;
+}
+
 export interface YearEndFacts {
   year: { start: string; end: string };
   today: string;
   trialBalance: { balanced: boolean; totalDebit: Pence; totalCredit: Pence };
   /** Live (not archived) bank accounts and cards. */
   bankAccounts: BankAccountFact[];
+  /** Every balance in another currency, live or archived, that is not zero in both. */
+  foreignBalances: ForeignFact[];
   /** Drafts dated in the year. */
   drafts: { journals: number; invoices: number; creditNotes: number; bills: number };
   /** Net debit − credit at year end. */
@@ -163,6 +175,25 @@ export function yearEndChecks(f: YearEndFacts): YearEndCheck[] {
         : "No bank accounts.",
     link: "/books/bank",
     items: unreconciled.map((b) => ({ label: `${b.name}: ${why(b)}`, link: `/books/bank/${b.id}/report?asAt=${year.end}` })),
+  });
+
+  const revalued = (b: ForeignFact) => b.rate !== null && toSterling(b.foreign, b.rate) === b.sterling;
+  const stale = f.foreignBalances.filter((b) => !revalued(b));
+  const held = (b: ForeignFact) => `${b.name}: ${formatMoney(b.foreign, b.currency)}`;
+  add({
+    key: "foreign_balances_revalued",
+    label: "Foreign balances restated at the year-end exchange rate",
+    status: stale.length ? "FAIL" : "PASS",
+    detail: stale.length
+      ? `${plural(stale.length, "balance")} not at the closing rate for ${year.end}.`
+      : f.foreignBalances.length
+        ? `${f.foreignBalances.map((b) => `${held(b)} at ${formatRate(b.rate!, b.currency)}`).join("; ")}.`
+        : "No balances in another currency.",
+    link: f.foreignBalances.length ? `/books/bank/revaluation?date=${year.end}` : null,
+    items: stale.map((b) => ({
+      label: `${held(b)} ${b.rate === null ? "has no closing rate" : "has changed since it was restated"}, in the books at`,
+      amount: b.sterling,
+    })),
   });
 
   const d = f.drafts;

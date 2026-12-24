@@ -18,7 +18,7 @@ export const MAX_RECEIPTS_PER_JOURNAL = 10;
 export const RECEIPT_REMOVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Journal source types that never need a receipt: a reversal undoes, an opening balance carries forward. */
-export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE"] as const;
+export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE", "REVALUATION"] as const;
 
 /** The document that posted a journal, if any; its paperwork lives there. */
 export type JournalDocument = "invoice" | "credit note" | "customer payment" | "bill" | "supplier payment" | "share allotment";

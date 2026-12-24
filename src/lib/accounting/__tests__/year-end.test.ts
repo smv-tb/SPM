@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { toRate } from "@/lib/currency";
 import {
   addMonthsKey,
   buildChecklist,
@@ -15,6 +16,7 @@ const clean = (): YearEndFacts => ({
   today: "2027-11-15",
   trialBalance: { balanced: true, totalDebit: 123_45, totalCredit: 123_45 },
   bankAccounts: [{ id: "b1", name: "Current", status: "AGREES", difference: 0, notInBooks: 0, lastLineDate: "2027-10-31" }],
+  foreignBalances: [],
   drafts: { journals: 0, invoices: 0, creditNotes: 0, bills: 0 },
   suspense: 0,
   openingAdjustments: 0,
@@ -40,6 +42,7 @@ describe("yearEndChecks", () => {
       "year_ended",
       "trial_balance",
       "bank_reconciled",
+      "foreign_balances_revalued",
       "no_drafts",
       "suspense_zero",
       "opening_adjustments_zero",
@@ -55,6 +58,20 @@ describe("yearEndChecks", () => {
       "connected_values_reviewed",
       "connected_details_given",
     ]);
+  });
+
+  it("needs every foreign balance at the rate recorded for the year end", () => {
+    const naira = { name: "Naira", currency: "NGN", foreign: 100_000_000, sterling: 500_00, rate: toRate("2000") };
+    const check = (...foreignBalances: YearEndFacts["foreignBalances"]) =>
+      yearEndChecks({ ...clean(), foreignBalances }).find((c) => c.key === "foreign_balances_revalued")!;
+    expect(check(naira)).toMatchObject({ status: "PASS", link: "/books/bank/revaluation?date=2027-10-31" });
+    expect(check(naira).detail).toContain("₦2,000 per £1");
+    expect(check(naira, { ...naira, rate: null })).toMatchObject({ status: "FAIL", items: [{ amount: 500_00 }] });
+    expect(check({ ...naira, rate: null }).items![0].label).toContain("no closing rate");
+    // Something dated in the year was posted afterwards.
+    expect(check({ ...naira, foreign: 110_000_000 }).items![0].label).toContain("has changed");
+    // Emptied, with pounds left behind.
+    expect(check({ ...naira, foreign: 0, sterling: 1 }).status).toBe("FAIL");
   });
 
   it("fails a year that has not ended, including on its last day", () => {

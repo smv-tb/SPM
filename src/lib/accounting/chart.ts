@@ -74,6 +74,8 @@ export const SYSTEM_ACCOUNT_CODES = {
   OPENING_BALANCE_ADJUSTMENTS: "3900",
   SALES: "4000",
   GRANT_INCOME: "4900",
+  /** Look it up with `exchangeAccount`: it takes the next code where 8100 was in use. */
+  EXCHANGE_DIFFERENCES: "8100",
 } as const;
 
 const SYSTEM_CODES = new Set<string>(Object.values(SYSTEM_ACCOUNT_CODES));
@@ -131,4 +133,5 @@ export const DEFAULT_CHART: readonly TemplateAccount[] = [
   sys("7500", "Depreciation", "EXPENSE"),
   sys("7900", "General expenses", "EXPENSE"),
   sys("8000", "Interest paid", "EXPENSE"),
+  sys("8100", "Exchange gains and losses", "EXPENSE"),
 ];

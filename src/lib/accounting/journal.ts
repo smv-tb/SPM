@@ -54,6 +54,11 @@ export interface JournalValidationContext {
    * shape and accounts are still checked so a draft can never hold nonsense.
    */
   mode: "draft" | "post";
+  /**
+   * A period-end revaluation, or a reversal of one: its lines move sterling
+   * while the foreign amount is zero. Nowhere else may an amount be zero.
+   */
+  revaluation?: boolean;
 }
 
 export function journalTotals(lines: Pick<JournalLineDraft, "debit" | "credit">[]) {
@@ -96,7 +101,7 @@ export function validateJournal(
     }
 
     if (l.foreign && amountsUsable) {
-      const problem = foreignProblem(l.foreign, l.debit - l.credit);
+      const problem = foreignProblem(l.foreign, l.debit - l.credit, ctx.revaluation ?? false);
       if (problem) problems.push({ ...problem, line });
     }
 
@@ -144,7 +149,7 @@ export function validateJournal(
  * six decimal places, so one worked out from a large transfer's real figures can
  * miss them by half its last place; that much is allowed on top.
  */
-function foreignProblem(foreign: ForeignAmount, sterling: Pence): Omit<JournalProblem, "line"> | null {
+function foreignProblem(foreign: ForeignAmount, sterling: Pence, revaluation: boolean): Omit<JournalProblem, "line"> | null {
   const { currency, amount, rate } = foreign;
   if (!isForeignCurrency(currency)) {
     return { code: "UNSUPPORTED_CURRENCY", message: `${currency} is not a currency the books can record` };
@@ -152,6 +157,7 @@ function foreignProblem(foreign: ForeignAmount, sterling: Pence): Omit<JournalPr
   if (!Number.isSafeInteger(rate) || rate <= 0) {
     return { code: "INVALID_RATE", message: "The exchange rate must be more than zero" };
   }
+  if (revaluation && amount === 0) return null;
   if (!Number.isSafeInteger(amount) || amount === 0) {
     return { code: "INVALID_AMOUNT", message: `Give the amount in ${currency}` };
   }

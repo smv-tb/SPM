@@ -277,6 +277,8 @@ enum JournalSourceType {
   DEPRECIATION
   /// Deferred grant income released to the P&L (9.2).
   GRANT_RELEASE
+  /// Foreign balances restated at a closing rate, reversed the next day.
+  REVALUATION
 }
 
 model JournalEntry {
@@ -298,10 +300,10 @@ model JournalEntry {
   updatedAt   DateTime          @updatedAt
 
   lines           JournalLine[]
-  reverses        JournalEntry?       @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
-  reversedBy      JournalEntry?       @relation("JournalReversal")
-  createdBy       User?               @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  postedBy        User?               @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
+  reverses        JournalEntry?         @relation("JournalReversal", fields: [reversesId], references: [id], onDelete: Restrict)
+  reversedBy      JournalEntry?         @relation("JournalReversal")
+  createdBy       User?                 @relation("JournalCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  postedBy        User?                 @relation("JournalPoster", fields: [postedById], references: [id], onDelete: SetNull)
   invoice         Invoice?
   creditNote      CreditNote?
   customerPayment CustomerPayment?
@@ -310,8 +312,9 @@ model JournalEntry {
   attachments     JournalAttachment[]
   receiptWaiver   ReceiptWaiver?
   shareEvent      ShareEvent?
-  closesYear      FinancialYear?      @relation("YearClosingJournal")
-  disposesAsset   FixedAsset?         @relation("FixedAssetDisposal")
+  closesYear      FinancialYear?        @relation("YearClosingJournal")
+  disposesAsset   FixedAsset?           @relation("FixedAssetDisposal")
+  revaluations    CurrencyRevaluation[]
 
   @@unique([sourceType, sourceId])
   @@index([date])
@@ -453,6 +456,28 @@ model ExchangeRate {
 
   @@unique([currency, date])
   @@map("exchange_rates")
+}
+
+/// The rate a currency's balances were restated at for a period end. A later
+/// row for the same day replaces an earlier one; its journal posts only the difference.
+model CurrencyRevaluation {
+  id          String   @id @default(uuid())
+  date        DateTime @db.Date
+  currency    String
+  /// Foreign units per £1.
+  rate        Decimal  @db.Decimal(18, 6)
+  source      String
+  /// Null when the balances were already worth that.
+  entryId     String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  entry     JournalEntry? @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  createdBy User?         @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([date, currency])
+  @@index([entryId])
+  @@map("currency_revaluations")
 }
 
 /// A receipt or other proof of expense for a journal that has no document of
@@ -1378,6 +1403,7 @@ model User {
   journalsCreated         JournalEntry[]           @relation("JournalCreator")
   journalsPosted          JournalEntry[]           @relation("JournalPoster")
   exchangeRates           ExchangeRate[]
+  currencyRevaluations    CurrencyRevaluation[]
   invoicesCreated         Invoice[]                @relation("InvoiceCreator")
   invoicesApproved        Invoice[]                @relation("InvoiceApprover")
   creditNotesCreated      CreditNote[]             @relation("CreditNoteCreator")

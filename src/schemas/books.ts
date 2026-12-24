@@ -108,6 +108,22 @@ export const personalCostSchema = z
 
 export const exchangeRateQuerySchema = z.object({ currency: ForeignCurrencyEnum, date: dateOnly });
 
+/** Balances in other currencies restated at a day's closing rates: one rate for each currency held. */
+export const revaluationSchema = z.object({
+  date: dateOnly,
+  rates: z
+    .array(
+      z.object({
+        currency: ForeignCurrencyEnum,
+        exchangeRate: amount,
+        rateSource: z.string().trim().min(1, "Say where the exchange rate came from").max(100),
+      })
+    )
+    .min(1, "Give the closing rate")
+    .max(FOREIGN_CURRENCIES.length)
+    .refine((rates) => new Set(rates.map((r) => r.currency)).size === rates.length, "Give one rate for each currency"),
+});
+
 export const journalReverseSchema = z.object({
   date: dateOnly,
   memo: z.string().max(300).nullable().optional(),

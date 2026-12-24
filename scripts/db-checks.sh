@@ -48,6 +48,7 @@ svc statement-layouts.ts
 svc share-register-service.ts
 svc reconciliation-service.ts
 svc foreign-bank-service.ts
+svc revaluation-service.ts
 svc connected-companies.ts
 svc hermes-journals.ts
 svc bill-service.ts

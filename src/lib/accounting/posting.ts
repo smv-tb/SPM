@@ -116,7 +116,10 @@ async function findEntry(tx: Tx, id: string) {
 export async function createDraftJournal(tx: Tx, input: JournalInput, actor: AuditActor) {
   const accounts = await loadAccounts(tx, input.lines);
   throwIfProblems(
-    validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
+    validateJournal(
+      { date: input.date, lines: input.lines },
+      { lockDate: null, accounts, mode: "draft", revaluation: input.sourceType === "REVALUATION" }
+    ),
     "saved"
   );
   await checkCompanies(tx, input.lines);
@@ -213,7 +216,16 @@ export async function postJournal(tx: Tx, id: string, actor: AuditActor) {
   const lines = toDrafts(entry.lines);
   const accounts = await loadAccounts(tx, lines);
   throwIfProblems(
-    validateJournal({ date: entry.date, lines }, { lockDate: settings.lockDate, accounts, mode: "post" }),
+    validateJournal(
+      { date: entry.date, lines },
+      {
+        lockDate: settings.lockDate,
+        accounts,
+        mode: "post",
+        // A reversal's lines are copied from a posted entry, so a zero can only be a revaluation's.
+        revaluation: entry.sourceType === "REVALUATION" || entry.sourceType === "REVERSAL",
+      }
+    ),
     "posted"
   );
 
