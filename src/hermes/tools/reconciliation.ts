@@ -239,7 +239,7 @@ export function registerReconciliationTools(
   ));
 
   handlers.set("reconciliation_bank_accounts", defineTool(
-    "List all bank accounts and company credit cards (kind BANK or CREDIT_CARD) with their ledger account details, statement line counts (total and unreconciled), and latest balance. Balances are in the account's own `currency`: never add accounts in different currencies together. A card's balance is negative while money is owed on it.",
+    "List all bank accounts and company credit cards (kind BANK or CREDIT_CARD) with their ledger account details, statement line counts (total and unreconciled), and latest balance. latestBalance is in whole units of the account's own `currency` (125.5 is 125.50, not pence): never add accounts in different currencies together. A card's balance is negative while money is owed on it.",
     {
       type: "object",
       properties: {},

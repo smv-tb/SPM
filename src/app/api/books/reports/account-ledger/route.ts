@@ -16,6 +16,7 @@ import { loadAccountLedger } from "@/lib/accounting/account-ledger-query";
  * Rows are paged (`limit`, `offset`) but `openingBalance` and `closingBalance`
  * always describe the whole window; `pageOpeningBalance` is where the first
  * row of the page starts, so each row's `balance` is right for its position.
+ * `foreign` has the same balances in a foreign bank account's own currency.
  */
 export const GET = withErrorHandler(async (req: NextRequest) => {
   const guard = await requireBooks(req, "books:view");
@@ -50,6 +51,7 @@ export const GET = withErrorHandler(async (req: NextRequest) => {
     openingBalance: page.openingBalance,
     closingBalance: page.closingBalance,
     pageOpeningBalance: page.pageOpeningBalance,
+    foreign: page.foreign,
     rows: page.rows.map((r) => ({ ...r, date: ledgerDateKey(r.date) })),
     offset: page.offset,
     limit: page.limit,

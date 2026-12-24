@@ -964,6 +964,13 @@ async function main() {
   const taggable = await api(pm, "/api/books/payments/statement-lines");
   check("its lines are not offered to customer payments", !JSON.stringify(taggable.body).includes("HTTP naira"));
   // The naira account now holds ₦10,000, in the books at £5.
+  const nairaLedgerId = nairaLedger.body?.id;
+  const own = await api(pm, `/api/books/reports/account-ledger?accountId=${nairaLedgerId}`);
+  check("its ledger has the naira balance beside the pounds", own.body?.foreign?.currency === "NGN" && own.body.foreign.closingBalance === 1000000 && own.body.rows?.at(-1)?.currencyBalance === 1000000 && own.body.closingBalance === 500, JSON.stringify(own.body?.foreign));
+  const ownCsv = await (await fetch(`${BASE}/api/books/reports/account-ledger/csv?accountId=${nairaLedgerId}`, { headers: { cookie: pm } })).text();
+  check("and so does the CSV", ownCsv.includes("Rate per £1,Balance NGN") && ownCsv.trimEnd().endsWith(",10000.00"), ownCsv.slice(-200));
+  const ownPdf = await fetch(`${BASE}/api/books/reports/account-ledger/pdf?accountId=${nairaLedgerId}`, { headers: { cookie: pm } });
+  check("and it prints", ownPdf.status === 200 && ownPdf.headers.get("content-type") === "application/pdf", `got ${ownPdf.status}`);
   const restate = (jar: string, date: string, exchangeRate: string, over = {}) => api(jar, "/api/books/revaluations", {
     method: "POST", body: JSON.stringify({ date, rates: [{ currency: "NGN", exchangeRate, rateSource: "HTTP rate", ...over }] }),
   });

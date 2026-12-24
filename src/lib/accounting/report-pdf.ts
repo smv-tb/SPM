@@ -39,8 +39,10 @@ export interface ReportPdf {
   /** One heading per amount column, e.g. the dates. */
   columns: string[];
   rows: ReportRow[];
+  /** Points per amount column, when neither usual width suits. */
+  columnWidth?: number;
   /** How amounts are printed; pounds when omitted. */
-  money?: (amount: number) => string;
+  money?: (amount: number, column: number) => string;
   /** A closing sentence, e.g. that the sheet balances. */
   note?: string | null;
 }
@@ -68,7 +70,7 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
   const clean = (value: string) =>
     [...value].map((c) => (drawable.has(c.codePointAt(0)!) ? c : /\s/.test(c) ? " " : "?")).join("");
 
-  const COLUMN_WIDTH = columnWidth(report.columns.length);
+  const COLUMN_WIDTH = report.columnWidth ?? columnWidth(report.columns.length);
   const dense = report.columns.length > 4;
   const right = A4.width - MARGIN;
   const amountX = report.columns.map((_, i) => right - (report.columns.length - 1 - i) * COLUMN_WIDTH);
@@ -148,7 +150,7 @@ export async function renderReportPdf(report: ReportPdf): Promise<Uint8Array> {
       if (amount === null) return;
       // The fonts lack some currency signs, so another currency is only named in its heading.
       const money = row.currency ? formatPlain : (report.money ?? formatPence);
-      text(money(amount), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
+      text(money(amount, i), amountX[i], y, { font, size, color: row.kind === "detail" ? MUTED : INK, align: "right" });
     });
     y -= height;
     if (row.kind === "grandTotal" || row.kind === "sectionTotal") y -= 6;

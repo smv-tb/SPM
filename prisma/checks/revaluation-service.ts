@@ -21,6 +21,7 @@ import { createBankAccount } from "@/lib/accounting/statements";
 import { loadForeignBalances, loadRuns } from "@/lib/accounting/revaluation-query";
 import { exchangeAccount, postRevaluation } from "@/lib/accounting/revaluations";
 import { loadBalanceSheet } from "@/lib/accounting/balance-sheet-query";
+import { loadAccountLedger, loadFullAccountLedger } from "@/lib/accounting/account-ledger-query";
 import { loadBankReconciliation } from "@/lib/accounting/bank-reconciliation-query";
 import { loadYearEndFacts } from "@/lib/accounting/year-end-query";
 import { yearEndChecks } from "@/lib/accounting/year-end";
@@ -122,6 +123,23 @@ async function main() {
   const latest = await prisma.exchangeRate.findUnique({ where: { currency_date: { currency: "EUR", date: toLedgerDate(END) } } });
   check("the rate is remembered for the next form", latest?.source === "Published rate" && Number(latest.rate) === 1.6);
   check("each recorded rate is audited", (await prisma.auditLog.count({ where: { action: "books.revalue" } })) >= 4);
+
+  console.log("\nThe account's ledger, in both currencies");
+  const span = { accountId: ledger.id, from: toLedgerDate("2027-10-01"), to: null };
+  const whole = await loadFullAccountLedger(prisma, span);
+  check("it opens and closes on the euros held", whole.foreign?.currency === "EUR" && whole.foreign.openingBalance === 1_000_00 && whole.foreign.closingBalance === 0, JSON.stringify(whole.foreign));
+  let euros = whole.foreign!.openingBalance;
+  check("each row carries the euros forward", whole.rows.every((r) => (euros += r.currencyAmount!) === r.currencyBalance) && euros === 0);
+  check("a restatement moves pounds only", whole.rows.some((r) => r.currencyAmount === 0 && r.debit + r.credit > 0));
+  const paged = [];
+  for (let offset = 0; offset < whole.total; offset += 2) {
+    const page = await loadAccountLedger(prisma, { ...span, offset, limit: 2 });
+    check(`the page from ${offset} starts where the last one ended`, page.foreign!.pageOpeningBalance === (paged.at(-1) ?? whole.foreign!.openingBalance) && page.foreign!.closingBalance === 0);
+    paged.push(...page.rows.map((r) => r.currencyBalance));
+  }
+  check("and pages agree with the whole", JSON.stringify(paged) === JSON.stringify(whole.rows.map((r) => r.currencyBalance)));
+  const costs = await loadFullAccountLedger(prisma, { accountId: cost.id, from: null, to: null });
+  check("an account that is not a foreign bank has no foreign balance", costs.foreign === null && costs.rows.every((r) => r.currencyBalance === null));
 
   console.log("\nLocked books");
   const { lockDate } = await prisma.companySettings.findUniqueOrThrow({ where: { id: "default" } });

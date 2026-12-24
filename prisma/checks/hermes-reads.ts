@@ -51,6 +51,21 @@ async function main() {
   const ledger = await call("report_account_ledger", { accountCode: "1100", limit: 5 });
   check("account ledger reads by code", ok(ledger) && ledger.account.code === "1100" && ledger.rows.length <= 5, ledger);
   check("an unknown account is refused", (await call("report_account_ledger", { accountCode: "0000" })).error === "Account not found");
+  // Earlier checks leave foreign bank accounts behind; on its own this has none to read.
+  const held = await call("report_foreign_balances");
+  check("foreign balances read", ok(held) && Array.isArray(held.balances) && Array.isArray(held.restatements) && held.balances.every((b: Row) => b.currency !== "GBP" && Number.isInteger(b.foreign) && Number.isInteger(b.sterling)), held);
+  const abroad = await prisma.bankAccount.findFirst({ where: { currency: { not: "GBP" } }, select: { currency: true, ledgerAccountId: true } });
+  if (abroad) {
+    const own = await call("report_account_ledger", { accountId: abroad.ledgerAccountId, limit: 5 });
+    check("a foreign account's ledger names its currency", own.foreign?.currency === abroad.currency && own.rows.every((r: Row) => r.currency === abroad.currency && Number.isInteger(r.currencyBalance)), own);
+  }
+  check("a sterling account's ledger has no foreign balance", ledger.foreign === null, ledger.foreign);
+  const rates = await call("exchange_rate_list", { currency: "NGN" });
+  check("exchange rates list with their source", ok(rates) && rates.rates.every((r: Row) => typeof r.rate === "string" && r.date && r.source), rates);
+  check("a currency the books do not hold is refused", typeof (await call("exchange_rate_list", { currency: "JPY" })).error === "string");
+  const connected = await call("connected_company_list", { includeArchived: true });
+  check("connected companies list with their balances, without notes", ok(connected) && connected.companies.every((c: Row) => !("notes" in c) && Number.isInteger(c.owedToUs) && (c.loanCurrency === "GBP") === (c.foreign === null)), connected);
+
   check("aged debtors read", ok(await call("report_aged_debtors")));
   check("aged creditors read", ok(await call("report_aged_creditors")));
   const vat = await call("vat_return_preview", { from: "2026-01-01", to: "2026-03-31" });

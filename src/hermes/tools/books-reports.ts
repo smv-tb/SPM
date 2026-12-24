@@ -10,6 +10,10 @@ import { loadAccountLedger } from "@/lib/accounting/account-ledger-query";
 import { loadAgedDebtors } from "@/lib/accounting/aged-debtors-query";
 import { loadAgedCreditors } from "@/lib/accounting/aged-creditors-query";
 import { previewVatReturn } from "@/lib/accounting/vat-returns";
+import { FOREIGN_CURRENCIES, fromRate, isForeignCurrency } from "@/lib/currency";
+import { offeredRates } from "@/lib/accounting/exchange-rates";
+import { loadForeignBalances, loadRuns } from "@/lib/accounting/revaluation-query";
+import { listConnectedCompanies } from "@/lib/accounting/connected-companies";
 import { tryCatchTool, defineTool } from "../errors";
 
 /**
@@ -20,6 +24,9 @@ import { tryCatchTool, defineTool } from "../errors";
  */
 
 const PENCE_NOTE = "Amounts are integer pence (12550 is £125.50).";
+
+/** For tools whose answers can also hold money that is not pounds. */
+const FOREIGN_NOTE = "Foreign amounts are integer hundredths of the currency named beside them: never read one as pounds, and never add different currencies together. Rates are foreign units per £1.";
 
 const CALENDAR_DATE = /^(\d{4}-\d{2}-\d{2})(T.*)?$/;
 
@@ -93,7 +100,7 @@ export function registerBooksReportTools(
   ));
 
   handlers.set("report_account_ledger", defineTool(
-    `Every posted movement on one ledger account, with opening, closing and running balances — "why is this account this number?". Name the account by accountId or by its four-digit accountCode (see ledger_account_list). Rows are paged with limit (max 1000) and offset; openingBalance and closingBalance always describe the whole window. ${PENCE_NOTE}`,
+    `Every posted movement on one ledger account, with opening, closing and running balances — "why is this account this number?". Name the account by accountId or by its four-digit accountCode (see ledger_account_list). Rows are paged with limit (max 1000) and offset; openingBalance and closingBalance always describe the whole window. A row whose money moved in another currency also has currency, currencyAmount (signed like debit − credit) and exchangeRate; for a bank account held in one, \`foreign\` and each row's currencyBalance give the balances in that currency, as its statement shows them. ${PENCE_NOTE} ${FOREIGN_NOTE}`,
     {
       type: "object",
       properties: {
@@ -122,6 +129,7 @@ export function registerBooksReportTools(
           openingBalance: page.openingBalance,
           closingBalance: page.closingBalance,
           pageOpeningBalance: page.pageOpeningBalance,
+          foreign: page.foreign,
           rows: page.rows.map((r) => ({ ...r, date: ledgerDateKey(r.date) })),
           offset: page.offset,
           limit: page.limit,
@@ -129,6 +137,49 @@ export function registerBooksReportTools(
           truncated: page.truncated,
           nextOffset: page.nextOffset,
         };
+      })
+  ));
+
+  handlers.set("report_foreign_balances", defineTool(
+    `Every balance held in another currency at the end of a day (default today): bank accounts, and loans with connected companies agreed in one. \`foreign\` is the balance in its currency and \`sterling\` what the books hold it at, both debit positive, so money owed by the company is negative. \`restatements\` lists the closing rates already recorded for that day; empty means it has not been restated. Read only: a person restates balances in the app. ${PENCE_NOTE} ${FOREIGN_NOTE}`,
+    { type: "object", properties: { asAt: DATE } },
+    async (args) =>
+      tryCatchTool(async () => {
+        const asAt = ledgerDateArg(args.asAt, today());
+        const [balances, runs] = await Promise.all([loadForeignBalances(prisma, asAt), loadRuns(prisma, asAt)]);
+        return {
+          asAt: ledgerDateKey(asAt),
+          balances: balances.map((b) => ({
+            accountId: b.accountId, accountCode: b.code, name: b.name, connectedCompanyId: b.connectedCompanyId ?? null,
+            currency: b.currency, foreign: b.foreign, sterling: b.sterling,
+          })),
+          restatements: runs.map((r) => ({ currency: r.currency, exchangeRate: fromRate(r.rate), source: r.source, journal: r.entry })),
+        };
+      })
+  ));
+
+  handlers.set("exchange_rate_list", defineTool(
+    "The exchange rates people have typed for one currency, newest first (at most 500), each with its date and source. They were right for their own day only: ask the person before using one for another. Rates are foreign units per £1.",
+    {
+      type: "object",
+      properties: { currency: { type: "string", enum: [...FOREIGN_CURRENCIES] } },
+      required: ["currency"],
+    },
+    async (args) =>
+      tryCatchTool(async () => {
+        if (!isForeignCurrency(args.currency)) return { error: `currency must be one of ${FOREIGN_CURRENCIES.join(", ")}` };
+        return { currency: args.currency, rates: await offeredRates(prisma, args.currency) };
+      })
+  ));
+
+  handlers.set("connected_company_list", defineTool(
+    `Connected companies (ones we own, that own us, or that share our owner), each with what our shares in it cost (invested), what it owes us and what we owe it, from the posted ledger. Those are pounds; \`foreign\` repeats the two loan balances in the currency its loans are agreed in, and is null when that is sterling. Archived ones are left out unless includeArchived is true. ${PENCE_NOTE} ${FOREIGN_NOTE}`,
+    { type: "object", properties: { includeArchived: { type: "boolean" } } },
+    async (args) =>
+      tryCatchTool(async () => {
+        const companies = await listConnectedCompanies(prisma, { includeArchived: args.includeArchived === true });
+        // Private notes stay in the app, as in contact_list.
+        return { companies: companies.map((c) => Object.fromEntries(Object.entries(c).filter(([field]) => field !== "notes"))) };
       })
   ));
 

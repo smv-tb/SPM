@@ -26,6 +26,10 @@ const line = (n: number, debit: number, credit: number, memo: string, descriptio
   description,
   debit,
   credit,
+  currency: null,
+  currencyAmount: null,
+  exchangeRate: null,
+  currencyBalance: null,
 });
 
 const ledger = (openingBalance: number, lines: AccountLedgerRow[]) =>

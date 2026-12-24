@@ -8,11 +8,12 @@ import type { ConnectedRole } from "./connected-company";
 import { balanceSection, otherSection, sectionTitle, type ConnectedStatement } from "./connected-statement";
 import { financialYearContaining, ledgerDateKey } from "./dates";
 import { AccountingError } from "./errors";
+import { serializeForeign } from "./foreign";
 import { COMPANY_SETTINGS_ID } from "./posting";
 import { reportCompany } from "./report-pdf";
 import { periodRequest } from "./report-request";
 
-type Reader = Pick<Prisma.TransactionClient, "companySettings" | "connectedCompany" | "journalLine" | "ledgerAccount">;
+type Reader = Pick<Prisma.TransactionClient, "bankAccount" | "companySettings" | "connectedCompany" | "journalLine" | "ledgerAccount">;
 
 const ORDER: ConnectedRole[] = ["OWED_BY", "OWED_TO", "INVESTMENT"];
 
@@ -45,6 +46,8 @@ async function foreignLedger(db: Reader, where: { accountId: string; connectedCo
       description: l.description,
       debit: Math.max(units, 0),
       credit: Math.max(-units, 0),
+      ...serializeForeign(l),
+      currencyBalance: null,
     };
   });
   return {
@@ -113,6 +116,8 @@ export async function loadConnectedStatement(db: Reader, companyId: string, para
       description: l.description,
       debit: toPence(l.debit),
       credit: toPence(l.credit),
+      ...serializeForeign(l),
+      currencyBalance: null,
       account: l.account.name,
       sign: NORMAL_BALANCE[l.account.type] === "DEBIT" ? (1 as const) : (-1 as const),
     }))

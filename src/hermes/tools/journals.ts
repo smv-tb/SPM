@@ -190,7 +190,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_get", defineTool(
-    "One journal with its lines, accounts and totals. Amounts are integer pence (12000 is £120.00).",
+    "One journal with its lines, accounts and totals. Amounts are integer pence (12000 is £120.00), except currencyAmount on a line whose money moved in another currency: integer hundredths of its `currency`, never pence.",
     {
       type: "object",
       properties: { id: { type: "string" } },
@@ -204,7 +204,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_list", defineTool(
-    `Journals, newest first by ledger date, with their lines (amounts in integer pence). Filter by status (DRAFT or POSTED), a date range and an account. Returns { entries, nextCursor, hasMore }; pass nextCursor as cursor for the next page (default ${DEFAULT_PAGE_LIMIT} per page, at most ${MAX_PAGE_LIMIT}).`,
+    `Journals, newest first by ledger date, with their lines (amounts in integer pence, except currencyAmount: integer hundredths of the line's own \`currency\`). Filter by status (DRAFT or POSTED), a date range and an account. Returns { entries, nextCursor, hasMore }; pass nextCursor as cursor for the next page (default ${DEFAULT_PAGE_LIMIT} per page, at most ${MAX_PAGE_LIMIT}).`,
     {
       type: "object",
       properties: {
