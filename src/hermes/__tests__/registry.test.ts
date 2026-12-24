@@ -170,7 +170,7 @@ describe("scopes", () => {
   it("a read token sees only reads, and a write is refused even if named", async () => {
     for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v);
     const tools = await listed(token("read"));
-    for (const name of names) expect(tools.has(name), name).toBe(toolKind(name) === "read");
+    for (const name of names) expect(tools.has(name), name).toBe(toolKind(name) === "read" && scopeForTool(name) === "read");
     const client = await connect(token("read"));
     const result = await client.callTool({ name: "task_delete", arguments: { id: "x" } });
     expect(result.isError).toBe(true);
@@ -189,6 +189,31 @@ describe("scopes", () => {
     expect(await only("funding:write")).not.toContain("funding_delete");
     expect(await only("projects:write")).toContain("task_update");
     expect(await only("projects:write")).not.toContain("funding_update");
+  });
+
+  it("the audit log needs its own scope, not plain read", async () => {
+    expect(scopeForTool("audit_list")).toBe("audit:read");
+    expect((await listed(token("read"))).has("audit_list")).toBe(false);
+    expect((await listed(token("read", "audit:read"))).has("audit_list")).toBe(true);
+    const result = await (await connect(token("read"))).callTool({ name: "audit_list", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect((result.content as { text: string }[])[0].text).toContain("scope_missing");
+  });
+
+  it("the new books and project reads are plain reads", () => {
+    for (const name of [
+      "report_trial_balance", "report_profit_and_loss", "report_balance_sheet", "report_account_ledger",
+      "report_aged_debtors", "report_aged_creditors", "vat_return_preview", "contact_list", "contact_get",
+      "invoice_list", "invoice_get", "bill_list", "bill_get", "funding_cash_flow", "funding_variance", "dashboard_summary",
+    ]) {
+      expect(names, name).toContain(name);
+      expect(toolKind(name), name).toBe("read");
+      expect(scopeForTool(name), name).toBe("read");
+    }
+  });
+
+  it("offers no tool that approves, voids, allocates, files or reverses", () => {
+    expect(names.filter((n) => /(approve|void|allocate|file|reverse|anonymise)/.test(n))).toEqual([]);
   });
 
   it("a server switch still wins over a scope", async () => {

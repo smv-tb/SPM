@@ -87,6 +87,15 @@ describe("pagination", () => {
     expect(parsePagination({ limit: 1e6 }).take).toBe(MAX_PAGE_LIMIT + 1);
   });
 
+  it("falls back to the default for a limit that is not a positive number", () => {
+    const fallback = parsePagination({}).take;
+    for (const limit of ["abc", -5, 0, null, Number.NaN, "Infinity"]) {
+      const { take } = parsePagination({ limit });
+      expect(Number.isInteger(take) && take >= 2, String(limit)).toBe(true);
+      if (limit !== null) expect(take, String(limit)).toBe(fallback);
+    }
+  });
+
   it("trims the extra row and returns its predecessor as the cursor", () => {
     const rows = [{ id: "a" }, { id: "b" }, { id: "c" }];
     expect(paginateResponse(rows, 2)).toEqual({ data: [{ id: "a" }, { id: "b" }], nextCursor: "b" });

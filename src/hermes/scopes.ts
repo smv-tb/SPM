@@ -13,6 +13,7 @@ export const HERMES_SCOPES = [
   "books:draft",
   "books:post",
   "users:manage",
+  "audit:read",
 ] as const;
 export type HermesScope = (typeof HERMES_SCOPES)[number];
 
@@ -36,6 +37,11 @@ export const SCOPE_INFO: Record<HermesScope, { label: string; description: strin
     description: "Create, change and delete people, administrators included. Also needs HERMES_ALLOW_USER_WRITES=true on the server.",
     sensitive: true,
   },
+  "audit:read": {
+    label: "Read the audit log",
+    description: "See who changed what, including people's names and the addresses they worked from.",
+    sensitive: true,
+  },
 };
 
 /** What a new token gets unless the administrator ticks more. */
@@ -51,10 +57,14 @@ export const LEGACY_SCOPES: readonly HermesScope[] = ["read", "projects:write", 
 export const isScope = (value: unknown): value is HermesScope =>
   typeof value === "string" && (HERMES_SCOPES as readonly string[]).includes(value);
 
+/** Reads that name people or how they worked, so they are not part of plain `read`. */
+const AUDIT_READ_TOOLS: ReadonlySet<string> = new Set(["audit_list"]);
+
 /** The scope a tool needs. `journal_create` also needs `books:post` when it is asked to post (checked in the tool). */
 export function scopeForTool(name: string): HermesScope {
   const kind = TOOL_KINDS[name];
   if (!kind) throw new Error(`Tool ${name} has no kind, so no scope`);
+  if (AUDIT_READ_TOOLS.has(name)) return "audit:read";
   if (kind === "read") return "read";
   if (USER_WRITE_TOOLS.has(name)) return "users:manage";
   if (BOOKS_WRITE_TOOLS.has(name)) return "books:post";

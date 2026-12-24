@@ -108,6 +108,26 @@ export const TOOL_KINDS: Record<string, ToolKind> = {
   reconciliation_with_connected_company: "commit",
   reconciliation_auto: "commit",
   reconciliation_unreconcile: "delete",
+
+  report_trial_balance: "read",
+  report_profit_and_loss: "read",
+  report_balance_sheet: "read",
+  report_account_ledger: "read",
+  report_aged_debtors: "read",
+  report_aged_creditors: "read",
+  vat_return_preview: "read",
+  contact_list: "read",
+  contact_get: "read",
+  invoice_list: "read",
+  invoice_get: "read",
+  bill_list: "read",
+  bill_get: "read",
+
+  funding_cash_flow: "read",
+  funding_variance: "read",
+  dashboard_summary: "read",
+
+  audit_list: "read",
 };
 
 /**
