@@ -56,7 +56,7 @@ async function main() {
   const password = await bcrypt.hash(CHECK_PASSWORD, 10);
 
   try {
-    const projects = await prisma.project.findMany({ select: { id: true } });
+    const rows: { id: string; role: string; email: string }[] = [];
     for (const user of USERS) {
       const row = await prisma.user.upsert({
         where: { email: user.email },
@@ -71,17 +71,36 @@ async function main() {
         create: { ...user, password, isActive: true },
       });
       if (RESET_MFA.has(user.email)) await prisma.recoveryCode.deleteMany({ where: { userId: row.id } });
-      // Non-admins only see projects they belong to (S2.7); let these open every existing one.
-      if (user.role !== "ADMIN") {
-        for (const { id: projectId } of projects) {
-          await prisma.projectMember.upsert({
-            where: { projectId_userId: { projectId, userId: row.id } },
-            update: { role: user.role },
-            create: { projectId, userId: row.id, role: user.role },
-          });
-        }
-      }
+      rows.push({ id: row.id, role: user.role, email: user.email });
       console.log(`  ${user.role.padEnd(12)} ${user.email}`);
+    }
+
+    // The browser tests open the dashboard and the task list, which need a
+    // project. A fresh database has none, so start one.
+    if ((await prisma.project.count({ where: { archivedAt: null } })) === 0) {
+      const admin = rows.find((r) => r.role === "ADMIN")!;
+      const project = await prisma.project.create({ data: { name: "Example Project", createdBy: admin.id } });
+      // New Task is disabled until a milestone exists: tasks hang off milestones.
+      const start = new Date();
+      await prisma.milestone.create({
+        data: {
+          projectId: project.id, code: "M1", title: "Example milestone",
+          startDate: start, dueDate: new Date(start.getTime() + 90 * 86_400_000),
+        },
+      });
+      console.log("\n  Created \"Example Project\" with one milestone (there was no active project)");
+    }
+
+    // Non-admins only see projects they belong to (S2.7); let these open every existing one.
+    const projects = await prisma.project.findMany({ select: { id: true } });
+    for (const row of rows.filter((r) => r.role !== "ADMIN")) {
+      for (const { id: projectId } of projects) {
+        await prisma.projectMember.upsert({
+          where: { projectId_userId: { projectId, userId: row.id } },
+          update: { role: row.role as (typeof USERS)[number]["role"] },
+          create: { projectId, userId: row.id, role: row.role as (typeof USERS)[number]["role"] },
+        });
+      }
     }
     console.log(`\nPassword for all of them: ${CHECK_PASSWORD}`);
   } finally {

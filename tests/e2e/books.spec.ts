@@ -24,6 +24,9 @@ function roleCredentials(role: 'PM' | 'CONTRIBUTOR') {
 test.describe('Books', () => {
   test.describe.configure({ mode: 'serial' });
   skipWithout(!admin, 'No seeded test user available', test.skip);
+  // Desktop accounting workflows driven through the sidebar, which a phone
+  // keeps behind the "Open navigation" button.
+  test.skip(({ isMobile }) => isMobile, 'Desktop workflows: the sidebar is behind a menu on phones');
 
   test.beforeEach(async ({ page }) => {
     await login(page, admin!.email, admin!.password);
@@ -300,7 +303,7 @@ test.describe('Books', () => {
 
     await page.getByRole('button', { name: 'Save draft' }).click();
     await expect(page).toHaveURL(/\/books\/invoices\/[0-9a-f-]+$/);
-    await expect(page.getByText('Draft invoice')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Draft invoice' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
     const number = page.getByRole('heading', { name: /^INV\d+$/ });
@@ -525,7 +528,7 @@ test.describe('Books', () => {
     await page.getByLabel('Statement file (CSV)').setInputFiles(file);
     await expect(page.getByText(/3 lines, 01 Oct 2026 to 03 Oct 2026: 3 to import/)).toBeVisible();
     await expect(page.getByText(/The running balance follows on every line: £1,500\.00 to £2,487\.01/)).toBeVisible();
-    await expect(page.getByText(`MAISON FRANK, ${run}`)).toBeVisible();
+    await expect(page.getByRole('cell', { name: `MAISON FRANK, ${run}` })).toBeVisible();
     await page.getByRole('button', { name: 'Import 3 lines' }).click();
 
     await expect(page).toHaveURL(accountUrl);

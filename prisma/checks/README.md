@@ -377,7 +377,11 @@ minute per IP) answers some requests with 429.
 ## 9. Browser — `tests/e2e/books.spec.ts`
 
 The Playwright suite reuses a server already running on port 3000, so start
-one on the throwaway database first, then pass the seeded users. The role
+one on the throwaway database first, then pass the seeded users. On a fresh
+database `seed-users.ts` also creates "Example Project" with one milestone,
+because the dashboard and task tests need a project. The Books spec runs on
+desktop projects only, and `security.spec.ts` on chromium only; Firefox and
+WebKit need `npx playwright install` first. The role
 tests run only when the PM and Contributor credentials are set:
 
 ```bash

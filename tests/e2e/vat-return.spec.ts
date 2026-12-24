@@ -103,10 +103,15 @@ test.describe('VAT return', () => {
     expect(bill.status()).toBe(201);
 
     await page.goto('/books/vat-return');
-    await page.getByLabel('Period from').fill(day);
-    await page.getByLabel('To', { exact: true }).fill(day);
-    await page.getByRole('button', { name: 'Show' }).click();
-    await expect(page).toHaveURL(`/books/vat-return?from=${day}&to=${day}`);
+    // Typed before React hydrates, the first date is lost: React never saw the
+    // change and puts its own value back when the second field re-renders the
+    // form. A dev server hydrates late enough to lose it every time, so retry.
+    await expect(async () => {
+      await page.getByLabel('Period from').fill(day);
+      await page.getByLabel('To', { exact: true }).fill(day);
+      await page.getByRole('button', { name: 'Show' }).click();
+      await expect(page).toHaveURL(`/books/vat-return?from=${day}&to=${day}`, { timeout: 2000 });
+    }).toPass({ timeout: 20_000 });
 
     await expect(box(page, 1)).toHaveText(money(before.box1 + 20000));
     await expect(box(page, 4)).toHaveText(money(before.box4 + 4000));
