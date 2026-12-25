@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 #
-# Installs (or updates) the nightly encrypted backup on the production server.
+# Installs (or updates) the encrypted database backup on the production server.
 # Run from your own machine; it needs the same SSH access deploy.sh uses.
 #
 #   deploy/backup/install.sh                       # public key read from ~/.smartvie-backup/identity.txt
 #   deploy/backup/install.sh --recipient age1…     # or give the PUBLIC key explicitly
-#   deploy/backup/install.sh --schedule nightly    # default is monthly (1st of the month, 02:30)
+#   deploy/backup/install.sh --schedule monthly    # default is nightly (02:30 every day)
 #
 # Strictly additive and safe to re-run. It changes only:
 #   * installs the `age` package (if it is not already there)
 #   * /opt/smartvie-backups/          the backups (0700, root only), the script in bin/
-#   * /opt/smartvie-backups/backup.conf   written only if it does not exist (never overwritten)
-#   * /etc/cron.d/smartvie-backup     the backup run (monthly by default) and a daily freshness check
+#   * /opt/smartvie-backups/backup.conf   written only if it does not exist; on a schedule change only
+#                                         BACKUP_KEEP_DAILY/WEEKLY move, and only from the other schedule's defaults
+#   * /etc/cron.d/smartvie-backup     the backup run (nightly by default) and a daily freshness check
 #   * /etc/logrotate.d/smartvie-backup
 # Nothing else on the server — including other applications' cron jobs — is touched.
 #
@@ -31,7 +32,7 @@ SSH_USER="${SSH_USER:-root}"; SSH_HOST="${SSH_HOST:-}"; SSH_PORT="${SSH_PORT:-22
 REMOTE_BACKUP_DIR="/opt/smartvie-backups"
 IDENTITY="${SMARTVIE_BACKUP_IDENTITY:-$HOME/.smartvie-backup/identity.txt}"
 RECIPIENT=""
-SCHEDULE="monthly"
+SCHEDULE="nightly"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -87,7 +88,18 @@ echo "  age: $(age --version)"
 chmod 750 "$DIR/bin/smartvie_backup.py"; chown root:root "$DIR/bin/smartvie_backup.py"
 
 if [ -e "$DIR/backup.conf" ]; then
-  echo "  backup.conf exists — left alone"
+  # A schedule change carries its retention with it, but only when backup.conf still holds the
+  # OTHER schedule's defaults: values someone chose by hand are never changed.
+  # (`|| true`: no such lines is fine, and must not stop the install before the cron job is written.)
+  cur="$({ grep -E '^BACKUP_KEEP_(DAILY|WEEKLY)=' "$DIR/backup.conf" || true; } | sort | sed 's/#.*//; s/[[:space:]]//g' | tr '\n' ' ')"
+  if [ "$SCHEDULE" = nightly ]; then other="BACKUP_KEEP_DAILY=2 BACKUP_KEEP_WEEKLY=0 "; else other="BACKUP_KEEP_DAILY=7 BACKUP_KEEP_WEEKLY=4 "; fi
+  if [ "$cur" = "$other" ]; then
+    sed -i.bak -E "s/^BACKUP_KEEP_DAILY=.*/BACKUP_KEEP_DAILY=$KEEP_DAILY/; s/^BACKUP_KEEP_WEEKLY=.*/BACKUP_KEEP_WEEKLY=$KEEP_WEEKLY/" "$DIR/backup.conf"
+    rm -f "$DIR/backup.conf.bak"
+    echo "  backup.conf: retention set for $SCHEDULE (keep $KEEP_DAILY daily, $KEEP_WEEKLY weekly); nothing else changed"
+  else
+    echo "  backup.conf exists — left alone (retention: ${cur:-defaults})"
+  fi
 else
   umask 077
   cat > "$DIR/backup.conf" <<CONF
@@ -95,7 +107,7 @@ else
 BACKUP_AGE_RECIPIENT=$RECIPIENT
 BACKUP_DIR=$DIR
 # Retention (grandfather-father-son): newest N of each, plus one copy per financial year.
-# (Monthly backups: the two newest, then 12 months, then the year-end copies.)
+# (Nightly: 7 days, 4 weeks, 12 months, then the year-end copies. Monthly: daily=2, weekly=0.)
 BACKUP_KEEP_DAILY=$KEEP_DAILY
 BACKUP_KEEP_WEEKLY=$KEEP_WEEKLY
 BACKUP_KEEP_MONTHLY=12

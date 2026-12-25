@@ -2,7 +2,7 @@
 
 ## What happens
 
-On the **1st of every month at 02:30** (server time) the server dumps the
+**Every night at 02:30** (server time) the server dumps the
 production database, checks the dump, encrypts it with a **public** key, and
 prunes old copies. **Take one by hand before any risky change** (a big deploy, a
 migration, the 1 November switch-over): it takes a second —
@@ -12,9 +12,9 @@ migration, the 1 November switch-over): it takes a second —
 |---|---|
 | Where | `/opt/smartvie-backups/` on the app server (root only, mode 0700) |
 | Files | `smartvie_pm-YYYYMMDD-HHMMSS.dump.age` + `….manifest.json` (checksum, size, row counts) |
-| Schedule | `/etc/cron.d/smartvie-backup`: `run` on the 1st at 02:30; `check` daily at 08:15 (fails if the newest backup is over 35 days old) |
+| Schedule | `/etc/cron.d/smartvie-backup`: `run` nightly at 02:30; `check` daily at 08:15 (fails if the newest backup is over 26 hours old) |
 | Log | `/var/log/smartvie-backup.log` (rotated weekly, 12 weeks) |
-| Retention | the newest 2, then 12 months, plus the last backup of each of the **7 most recent financial years** (year ends 31 October; `BACKUP_YEAR_END_MONTH` in `backup.conf`) — about 20 files at most |
+| Retention | the last 7 days, 4 weeks and 12 months, plus the last backup of each of the **7 most recent financial years** (year ends 31 October; `BACKUP_YEAR_END_MONTH` in `backup.conf`) — about 30 files at most |
 | Size | ~300 KB each today |
 
 The database itself lives on another machine (`<db-host>`), so a snapshot of
@@ -44,7 +44,7 @@ The **private key** is the only way to read a backup:
 
     ssh root@<app-server> 'python3 /opt/smartvie-backups/bin/smartvie_backup.py list; python3 /opt/smartvie-backups/bin/smartvie_backup.py check; tail -5 /var/log/smartvie-backup.log'
 
-`check` fails if the newest backup is over 35 days old, missing its manifest,
+`check` fails if the newest backup is over 26 hours old (35 days on the monthly schedule), missing its manifest,
 or no longer matches its checksum. **A failed night does not alert anyone by
 itself** unless `BACKUP_WEBHOOK_URL` (e.g. an n8n webhook) is set in
 `backup.conf`; otherwise you only find out by running the command above or
@@ -64,11 +64,16 @@ Whatever the schedule, these limits are enforced on **every** run (values in
 Each run logs `space: backups use X MB of a Y MB budget`. A refused run leaves
 no partial files, and never deletes older backups.
 
-*Monthly means up to a month of changes can be lost in a disaster.* That is
-fine only if you accept it; the space cost of running nightly instead is
-negligible (the limits above still apply). Switch with
-`deploy/backup/install.sh --schedule nightly` (and set `BACKUP_KEEP_DAILY=7`,
-`BACKUP_KEEP_WEEKLY=4`).
+## Schedule
+
+Nightly is the default: at most a day of changes can be lost, and the space
+cost is negligible (the limits above still apply). A server that changes
+rarely can run `deploy/backup/install.sh --schedule monthly` instead, accepting
+that up to a month can be lost. Re-running `install.sh` with either schedule
+switches the cron job, and moves `BACKUP_KEEP_DAILY` / `BACKUP_KEEP_WEEKLY`
+between the two schedules' defaults (nightly 7/4, monthly 2/0) only if
+`backup.conf` still holds the other schedule's defaults. Values you set by hand
+are left alone.
 
 ## Monthly: prove it restores
 
@@ -122,7 +127,8 @@ must pass.**
 
     deploy/backup/install.sh          # from your machine; runs the tests first, then installs
 
-Safe to re-run; it never overwrites `backup.conf` and never touches other
+Safe to re-run; in an existing `backup.conf` it changes at most the two retention
+values (see *Schedule*), and it never touches other
 applications' cron jobs. It verifies the cron file it writes (cron silently ignores
 a malformed one). Tests: `yarn test:backup`.
 
@@ -152,7 +158,7 @@ and records its head in `/opt/smartvie-backups/audit_head.json`. It fails, and s
 `audit_chain_broken` alert to `BACKUP_WEBHOOK_URL`, if an entry was changed, removed or inserted, if the
 log is shorter than the last recorded head, or if the entry at that head no longer has the recorded hash.
 Run it by hand with `smartvie_backup.py audit`. Every backup manifest carries `auditChain`
-(`rows`, `headSeq`, `headHash`); a monthly backup refuses to run on a broken chain.
+(`rows`, `headSeq`, `headHash`); a backup run refuses to go ahead on a broken chain.
 
 Someone who controls the database can rebuild the whole chain, so for the check to mean anything
 against them, copy a manifest's `auditChain.headHash` somewhere they can't edit (your own notes, an

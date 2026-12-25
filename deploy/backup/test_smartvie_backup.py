@@ -228,6 +228,36 @@ class ConfigLoading(unittest.TestCase):
         self.assertEqual(cfg.max_total_bytes, 200 * 1024 * 1024)
         self.assertEqual(cfg.min_free_bytes, 1024 * 1024 * 1024)
 
+    def switch_schedule(self, schedule: str, conf: str) -> str:
+        """Runs install.sh's own existing-backup.conf block on `conf`, as the server would."""
+        import re, subprocess
+        script = (Path(__file__).parent / "install.sh").read_text()
+        keep = re.search(r'^if \[ "\$SCHEDULE" = monthly \]; then KEEP_DAILY.*$', script, re.M).group(0)
+        block = re.search(r'^if \[ -e "\$DIR/backup.conf" \]; then\n.*?(?=^else$)', script, re.S | re.M).group(0)
+        target = self.tmp / "backup.conf"
+        target.write_text(conf)
+        target.chmod(0o600)
+        run = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail\n{keep}\n{block}fi\necho reached-cron'],
+            env={"PATH": os.environ["PATH"], "DIR": str(self.tmp), "SCHEDULE": schedule},
+            capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("reached-cron", run.stdout)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.tmp / "backup.conf.bak").exists())
+        return target.read_text()
+
+    def test_a_schedule_change_moves_only_default_retention(self):
+        conf = "BACKUP_AGE_RECIPIENT=k\nBACKUP_KEEP_DAILY={}\nBACKUP_KEEP_WEEKLY={}\nBACKUP_KEEP_MONTHLY=12\n"
+        monthly, by_hand, night = conf.format(2, 0), conf.format(3, 0), conf.format(7, 4)
+        self.assertEqual(self.switch_schedule("nightly", monthly), night)
+        self.assertEqual(self.switch_schedule("monthly", night), monthly)
+        self.assertEqual(self.switch_schedule("nightly", night), night)
+        self.assertEqual(self.switch_schedule("nightly", by_hand), by_hand)
+
+    def test_a_config_with_no_retention_lines_does_not_stop_the_install(self):
+        self.assertEqual(self.switch_schedule("nightly", "BACKUP_DIR=/x\n"), "BACKUP_DIR=/x\n")
+
     def test_kv_parser_handles_quotes_comments_and_blank_lines(self):
         p = self.tmp / "x"
         p.write_text("# c\n\nA=1\nB='two words'\nexport C=\"3\"\nnoequals\n")
