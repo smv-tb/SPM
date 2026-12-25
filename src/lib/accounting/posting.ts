@@ -2,6 +2,7 @@ import { Prisma, type JournalSourceType } from "@prisma/client";
 import { fromPence, toPence } from "@/lib/money";
 import { BASE_CURRENCY, fromRate } from "@/lib/currency";
 import { recordAudit, type AuditActor } from "@/lib/audit";
+import { adjustmentProblems, adjustmentReversalDate } from "./adjustments";
 import { ledgerDateKey } from "./dates";
 import { AccountingError, type JournalProblem } from "./errors";
 import {
@@ -47,7 +48,7 @@ async function loadAccounts(tx: Tx, lines: JournalLineDraft[]): Promise<Map<stri
   return new Map(
     accounts.map(({ bankAccount, connectedRole, ...a }) => [
       a.id,
-      { ...a, perCompany: connectedRole !== null, holdsLoans: connectedRole === "OWED_BY" || connectedRole === "OWED_TO", currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
+      { ...a, isBank: bankAccount !== null, perCompany: connectedRole !== null, holdsLoans: connectedRole === "OWED_BY" || connectedRole === "OWED_TO", currency: bankAccount && bankAccount.currency !== BASE_CURRENCY ? bankAccount.currency : null },
     ])
   );
 }
@@ -162,6 +163,9 @@ export async function updateDraftJournal(tx: Tx, id: string, input: JournalInput
     throw new AccountingError("NOT_DRAFT", "Posted journals cannot be edited — reverse them instead", 409);
   }
 
+  // A draft can be switched between an ordinary and an auto-reversing journal; no other kind changes.
+  const adjustable = existing.sourceType === "MANUAL" || existing.sourceType === "ADJUSTMENT";
+
   const accounts = await loadAccounts(tx, input.lines);
   throwIfProblems(
     validateJournal({ date: input.date, lines: input.lines }, { lockDate: null, accounts, mode: "draft" }),
@@ -176,6 +180,7 @@ export async function updateDraftJournal(tx: Tx, id: string, input: JournalInput
       date: input.date,
       memo: input.memo,
       reference: input.reference ?? null,
+      ...(adjustable && input.sourceType ? { sourceType: input.sourceType } : {}),
       lines: { create: lineRows(input.lines) },
     },
     include: withLines,
@@ -206,6 +211,11 @@ export async function deleteDraftJournal(tx: Tx, id: string, actor: AuditActor):
   });
 }
 
+/**
+ * Posts a draft. An ADJUSTMENT (accrual or prepayment) is reversed on the first
+ * day of the next year in the same transaction, here rather than in the callers
+ * so that no way of posting one can leave the reversal out.
+ */
 export async function postJournal(tx: Tx, id: string, actor: AuditActor) {
   const entry = await findEntry(tx, id);
   if (entry.status !== "DRAFT") {
@@ -225,19 +235,22 @@ export async function postJournal(tx: Tx, id: string, actor: AuditActor) {
 
   const lines = toDrafts(entry.lines);
   const accounts = await loadAccounts(tx, lines);
-  throwIfProblems(
-    validateJournal(
-      { date: entry.date, lines },
-      {
-        lockDate: settings.lockDate,
-        accounts,
-        mode: "post",
-        // A reversal's lines are copied from a posted entry, so a zero can only be a revaluation's.
-        revaluation: entry.sourceType === "REVALUATION" || entry.sourceType === "REVERSAL",
-      }
-    ),
-    "posted"
+  const isAdjustment = entry.sourceType === "ADJUSTMENT";
+  const problems = validateJournal(
+    { date: entry.date, lines },
+    {
+      lockDate: settings.lockDate,
+      accounts,
+      mode: "post",
+      // A reversal's lines are copied from a posted entry, so a zero can only be a revaluation's.
+      revaluation: entry.sourceType === "REVALUATION" || entry.sourceType === "REVERSAL",
+    }
   );
+  if (isAdjustment) {
+    const yearStart = { month: settings.yearStartMonth, day: settings.yearStartDay };
+    problems.push(...adjustmentProblems({ date: entry.date, lines }, { yearStart, accounts }));
+  }
+  throwIfProblems(problems, "posted");
 
   let posted;
   try {
@@ -276,6 +289,15 @@ export async function postJournal(tx: Tx, id: string, actor: AuditActor) {
     before: { status: entry.status, number: entry.number },
     after: { status: posted.status, number: posted.number },
   });
+
+  if (isAdjustment) {
+    await reverseJournal(
+      tx,
+      id,
+      { date: adjustmentReversalDate(entry.date), memo: `Automatic reversal of journal #${number}: ${entry.memo}`.slice(0, 300) },
+      actor
+    );
+  }
   return posted;
 }
 

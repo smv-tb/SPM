@@ -77,6 +77,7 @@ export const POST = withErrorHandler(async (req: NextRequest) => {
     memo: data.memo,
     reference: data.reference ?? null,
     lines: toLineDrafts(data.lines),
+    ...(data.autoReverse ? { sourceType: "ADJUSTMENT" as const } : {}),
   };
 
   const entry = await prisma.$transaction((tx) =>

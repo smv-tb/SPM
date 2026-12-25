@@ -275,3 +275,48 @@ describe("JournalForm foreign amounts", () => {
     expect(calls[0].body.lines[0]).toMatchObject({ credit: "500.00", currency: "NGN", currencyAmount: "1000000.00", exchangeRate: "2000" });
   });
 });
+
+describe("JournalForm for an accrual or prepayment", () => {
+  const year = { start: { month: 11, day: 1 }, lockDate: null };
+  const box = () => screen.getByRole("checkbox", { name: /Accrual or prepayment/ }) as HTMLInputElement;
+
+  it("is offered only when the financial year is known", () => {
+    renderForm();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("moves to a year end when ticked, and sends the choice", async () => {
+    renderForm({ year });
+    set("Date", "2027-05-12");
+    fireEvent.click(box());
+    expect(field("Date").value).toMatch(/-10-31$/);
+    fillBalanced();
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body).toMatchObject({ autoReverse: true, post: true });
+  });
+
+  it("starts at the year end it was opened for, and says when it reverses", () => {
+    renderForm({ year, adjustYearEnd: "2027-10-31" });
+    expect(box().checked).toBe(true);
+    expect(field("Date").value).toBe("2027-10-31");
+    expect(screen.getByText(/its reversal, dated 0?1 Nov 2027/i)).toBeInTheDocument();
+    set("Date", "2027-10-30");
+    expect(screen.getByText(/has to be the last day of a financial year/)).toBeInTheDocument();
+  });
+
+  it("can turn a saved draft back into an ordinary journal", async () => {
+    renderForm({
+      year,
+      entry: {
+        id: "j1", date: "2027-10-31", memo: "Audit fee", reference: null, sourceType: "ADJUSTMENT",
+        lines: [{ accountId: "a-rent", description: null, debit: 100, credit: 0, ...sterling }],
+      },
+    });
+    expect(box().checked).toBe(true);
+    fireEvent.click(box());
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.body.autoReverse).toBe(false);
+  });
+});

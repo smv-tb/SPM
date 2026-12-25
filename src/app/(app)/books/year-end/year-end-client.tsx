@@ -19,6 +19,7 @@ interface Props {
   selected: string;
   result: { view: YearEndView } | { error: string };
   canAcknowledge: boolean;
+  canPost: boolean;
 }
 
 const yearLabel = (y: { start: string; end: string }) => `${formatDate(y.start)} – ${formatDate(y.end)}`;
@@ -84,7 +85,7 @@ function Acknowledge({ yearEnd, entry }: { yearEnd: string; entry: ChecklistEntr
   );
 }
 
-export function YearEndClient({ years, selected, result, canAcknowledge }: Props) {
+export function YearEndClient({ years, selected, result, canAcknowledge, canPost }: Props) {
   const router = useRouter();
   const view = "view" in result ? result.view : null;
   const list = view?.checklist;
@@ -98,6 +99,13 @@ export function YearEndClient({ years, selected, result, canAcknowledge }: Props
           { label: "Accounting", href: "/books" },
           { label: "Year end", href: "/books/year-end" },
         ]}
+        actions={
+          canPost && view?.status === "OPEN" ? (
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/books/journals?adjust=${view.end}`}>Add accrual or prepayment</Link>
+            </Button>
+          ) : null
+        }
       />
 
       <main className="flex-1 overflow-auto p-6 space-y-5">
@@ -210,7 +218,7 @@ export function YearEndClient({ years, selected, result, canAcknowledge }: Props
           </Card>
         )}
         <p className="text-xs text-muted-foreground">
-          Closing the year, adjustments and the accountant pack follow. Until then this checklist shows what would stop a close.
+          Depreciation, grant release, closing the year and the accountant pack follow. Until then this checklist shows what would stop a close.
         </p>
       </main>
     </>

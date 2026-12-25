@@ -50,6 +50,12 @@ async function yearStart(db: Db) {
   return { month: settings?.yearStartMonth ?? 4, day: settings?.yearStartDay ?? 1 };
 }
 
+/** What the journal form needs to offer an accrual or prepayment. */
+export async function loadBooksYear(db: Db) {
+  const settings = await db.companySettings.findUnique({ where: { id: COMPANY_SETTINGS_ID }, select: { lockDate: true } });
+  return { start: await yearStart(db), lockDate: settings?.lockDate ? ledgerDateKey(settings.lockDate) : null };
+}
+
 function toKey(y: { start: Date; end: Date }): YearKey {
   return { start: ledgerDateKey(y.start), end: ledgerDateKey(y.end) };
 }

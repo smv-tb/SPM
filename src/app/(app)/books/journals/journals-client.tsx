@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select-native";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { JournalForm, type BooksAccount } from "@/components/books/JournalForm";
+import { JournalForm, type BooksAccount, type BooksYear } from "@/components/books/JournalForm";
 import { PersonalCostForm } from "@/components/books/PersonalCostForm";
 import { formatPence } from "@/lib/money";
 import { formatDate } from "@/lib/utils";
@@ -33,13 +33,16 @@ interface Props {
   accounts: BooksAccount[];
   companies: { id: string; name: string }[];
   canPost: boolean;
+  year: BooksYear;
+  /** Opens the form for an accrual or prepayment at this year end. */
+  adjustYearEnd: string | null;
   filters: { status: string; from: string; to: string };
   pagination: { page: number; pageSize: number; total: number };
 }
 
-export function JournalsClient({ initialEntries, accounts, companies, canPost, filters, pagination }: Props) {
+export function JournalsClient({ initialEntries, accounts, companies, canPost, year, adjustYearEnd, filters, pagination }: Props) {
   const router = useRouter();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(canPost && adjustYearEnd !== null);
   const [paidPersonally, setPaidPersonally] = useState(false);
   const [receiptWarning, setReceiptWarning] = useState<{ journalId: string; text: string } | null>(null);
   const [status, setStatus] = useState(filters.status);
@@ -64,6 +67,12 @@ export function JournalsClient({ initialEntries, accounts, companies, canPost, f
     if (filters.to) params.set("to", filters.to);
     if (page > 1) params.set("page", String(page));
     router.push(`/books/journals${params.toString() ? `?${params}` : ""}`);
+  }
+
+  function closeForm() {
+    setCreating(false);
+    // Opened from the year-end page: drop that from the address, so the next journal starts blank.
+    if (adjustYearEnd) router.replace("/books/journals");
   }
 
   const firstShown = (pagination.page - 1) * pagination.pageSize + 1;
@@ -204,6 +213,11 @@ export function JournalsClient({ initialEntries, accounts, companies, canPost, f
                             Reversal
                           </Badge>
                         )}
+                        {entry.sourceType === "ADJUSTMENT" && (
+                          <Badge variant="neutral" size="sm" className="ml-2">
+                            Auto-reversing
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{formatPence(entry.totalDebit)}</td>
                       <td className="px-3 py-3">
@@ -263,7 +277,7 @@ export function JournalsClient({ initialEntries, accounts, companies, canPost, f
         </DialogContent>
       </Dialog>
 
-      <Dialog open={creating} onOpenChange={setCreating}>
+      <Dialog open={creating} onOpenChange={(open) => (open ? setCreating(true) : closeForm())}>
         <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New journal</DialogTitle>
@@ -271,9 +285,11 @@ export function JournalsClient({ initialEntries, accounts, companies, canPost, f
           <JournalForm
             accounts={accounts}
             companies={companies}
-            onCancel={() => setCreating(false)}
+            year={year}
+            adjustYearEnd={adjustYearEnd}
+            onCancel={closeForm}
             onSaved={() => {
-              setCreating(false);
+              closeForm();
               router.refresh();
             }}
           />

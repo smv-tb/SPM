@@ -30,5 +30,14 @@ export default async function YearEndPage({ searchParams }: { searchParams: Prom
     result = { error: error.message };
   }
 
-  return <YearEndClient key={end} years={years} selected={end} result={result} canAcknowledge={hasPermission(session, "books:close")} />;
+  return (
+    <YearEndClient
+      key={end}
+      years={years}
+      selected={end}
+      result={result}
+      canAcknowledge={hasPermission(session, "books:close")}
+      canPost={hasPermission(session, "books:post")}
+    />
+  );
 }

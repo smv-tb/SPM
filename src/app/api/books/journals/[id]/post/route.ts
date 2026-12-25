@@ -8,7 +8,7 @@ import { serializeEntry } from "@/lib/accounting/serialize";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-/** Posts a draft: allocates its number and freezes it. */
+/** Posts a draft: allocates its number and freezes it. An auto-reversing one posts its reversal too. */
 export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteContext) => {
   const guard = await requireBooks(req, "books:post");
   if (!guard.ok) return guard.response;
@@ -19,6 +19,7 @@ export const POST = withErrorHandler(async (req: NextRequest, { params }: RouteC
     where: { id: posted.id },
     include: {
       lines: { orderBy: { lineNumber: "asc" }, include: { account: { select: { code: true, name: true } } } },
+      reversedBy: { select: { id: true, number: true } },
     },
   });
   return NextResponse.json(serializeEntry(full));

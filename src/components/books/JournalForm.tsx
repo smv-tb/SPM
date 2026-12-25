@@ -9,7 +9,9 @@ import { clientFetch } from "@/lib/client-fetch";
 import { formatPence, fromPence, toPence } from "@/lib/money";
 import { FOREIGN_CURRENCIES, toRate, toSterling } from "@/lib/currency";
 import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABEL, type AccountType } from "@/lib/accounting/chart";
-import { calendarDateKey } from "@/lib/accounting/dates";
+import { calendarDateKey, ledgerDateKey, toLedgerDate } from "@/lib/accounting/dates";
+import { adjustmentReversalDate, isYearEnd, suggestedYearEnd, type YearStart } from "@/lib/accounting/adjustments";
+import { formatDate } from "@/lib/utils";
 import { Plus, Trash2 } from "lucide-react";
 
 export interface BooksAccount {
@@ -43,6 +45,7 @@ export interface ExistingJournal {
   date: string;
   memo: string;
   reference: string | null;
+  sourceType?: string;
   lines: {
     accountId: string;
     description: string | null;
@@ -56,10 +59,19 @@ export interface ExistingJournal {
   }[];
 }
 
+export interface BooksYear {
+  start: YearStart;
+  lockDate: string | null;
+}
+
 interface Props {
   accounts: BooksAccount[];
   companies?: { id: string; name: string }[];
   entry?: ExistingJournal | null;
+  /** When the financial year starts, and how far the books are locked: needed to offer an auto-reversing journal. */
+  year?: BooksYear;
+  /** Start as an accrual or prepayment at this year end. */
+  adjustYearEnd?: string | null;
   onSaved: () => void;
   onCancel: () => void;
 }
@@ -89,6 +101,16 @@ function withForeign(line: JournalLineValue, foreign: ForeignValue): JournalLine
   };
 }
 
+/** The day after, when the date typed is a year end; null when it is not (or is not a date yet). */
+function reversalDay(date: string, start: YearStart): string | null {
+  try {
+    const day = toLedgerDate(date);
+    return isYearEnd(day, start) ? ledgerDateKey(adjustmentReversalDate(day)) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pence for the running totals; unparseable text shows as zero until submit reports it. */
 function safePence(value: string): number {
   if (!value.trim()) return 0;
@@ -99,8 +121,9 @@ function safePence(value: string): number {
   }
 }
 
-export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel }: Props) {
-  const [date, setDate] = useState(entry?.date ?? calendarDateKey());
+export function JournalForm({ accounts, companies = [], entry, year, adjustYearEnd, onSaved, onCancel }: Props) {
+  const [date, setDate] = useState(entry?.date ?? adjustYearEnd ?? calendarDateKey());
+  const [autoReverse, setAutoReverse] = useState(entry ? entry.sourceType === "ADJUSTMENT" : Boolean(adjustYearEnd));
   const [memo, setMemo] = useState(entry?.memo ?? "");
   const [reference, setReference] = useState(entry?.reference ?? "");
   const [lines, setLines] = useState<JournalLineValue[]>(
@@ -169,6 +192,15 @@ export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel
     );
   }
 
+  const reversedOn = year && autoReverse ? reversalDay(date, year.start) : null;
+
+  function toggleAutoReverse(on: boolean) {
+    setAutoReverse(on);
+    if (on && year && !reversalDay(date, year.start)) {
+      setDate(suggestedYearEnd(calendarDateKey(), year.start, year.lockDate));
+    }
+  }
+
   async function submit(post: boolean) {
     setSaving(true);
     setError("");
@@ -179,6 +211,7 @@ export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel
       memo,
       reference: reference.trim() || null,
       post,
+      ...(year ? { autoReverse } : {}),
       lines: lines
         // A foreign amount without a rate has no sterling yet: send it, so it is refused rather than dropped.
         .filter((l) => l.accountId && (l.debit.trim() || l.credit.trim() || l.foreign?.amount.trim()))
@@ -268,6 +301,22 @@ export function JournalForm({ accounts, companies = [], entry, onSaved, onCancel
           maxLength={100}
         />
       </div>
+
+      {year && (
+        <div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={autoReverse} onChange={(e) => toggleAutoReverse(e.target.checked)} />
+            Accrual or prepayment: reverse it on the first day of the next year
+          </label>
+          {autoReverse && (
+            <p className={`mt-1 text-xs ${reversedOn ? "text-muted-foreground" : "text-amber-700"}`}>
+              {reversedOn
+                ? `Posting this also posts its reversal, dated ${formatDate(reversedOn)}. For a cost not billed yet, debit the cost and credit Accruals; for one paid in advance, debit Prepayments and credit the cost.`
+                : "The date has to be the last day of a financial year."}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="border border-border rounded-xl overflow-x-auto">
         <table className="w-full min-w-[40rem] text-sm">

@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { FormLabel } from "@/components/ui/form-label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { JournalForm, type BooksAccount } from "@/components/books/JournalForm";
+import { JournalForm, type BooksAccount, type BooksYear } from "@/components/books/JournalForm";
 import { ReceiptsPanel, type ReceiptRow } from "@/components/books/ReceiptsPanel";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
@@ -63,11 +63,12 @@ interface Props {
   accounts: BooksAccount[];
   companies: { id: string; name: string }[];
   canPost: boolean;
+  year: BooksYear;
   receipts: JournalReceipts;
   currentUserId: string | null;
 }
 
-export function JournalDetailClient({ entry, accounts, companies, canPost, receipts, currentUserId }: Props) {
+export function JournalDetailClient({ entry, accounts, companies, canPost, year, receipts, currentUserId }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [reversing, setReversing] = useState(false);
@@ -161,6 +162,11 @@ export function JournalDetailClient({ entry, accounts, companies, canPost, recei
                     Reversal
                   </Badge>
                 )}
+                {entry.sourceType === "ADJUSTMENT" && (
+                  <Badge variant="info" size="sm">
+                    Auto-reversing
+                  </Badge>
+                )}
               </div>
             </div>
           </CardHeader>
@@ -252,7 +258,9 @@ export function JournalDetailClient({ entry, accounts, companies, canPost, recei
             )}
             {!isDraft && (
               <p className="text-xs text-muted-foreground">
-                Posted journals cannot be edited or deleted. Correct them with a reversal.
+                {entry.sourceType === "ADJUSTMENT"
+                  ? "Posted journals cannot be edited or deleted. This one has already been reversed for the next year; to correct it, post another auto-reversing journal for the difference."
+                  : "Posted journals cannot be edited or deleted. Correct them with a reversal."}
               </p>
             )}
           </CardContent>
@@ -276,6 +284,7 @@ export function JournalDetailClient({ entry, accounts, companies, canPost, recei
             accounts={accounts}
             companies={companies}
             entry={entry}
+            year={year}
             onCancel={() => setEditing(false)}
             onSaved={() => {
               setEditing(false);

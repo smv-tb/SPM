@@ -117,6 +117,7 @@ export function registerJournalTools(
         memo: { type: "string", description: "What the journal is for (max 300 characters)" },
         reference: { type: "string", description: "Optional external reference (max 100 characters)" },
         post: { type: "boolean", description: "Post immediately instead of leaving a draft. Default false. Refused (books_writes_disabled) unless the server allows Hermes to write to the books." },
+        autoReverse: { type: "boolean", description: "For an accrual or prepayment: posting it also posts its reversal, dated the first day of the next financial year. The date must be the last day of a financial year, and no line may be on a bank account, card, 1100, 2100 or 2220. Default false." },
         lines: {
           type: "array",
           minItems: 1,
@@ -164,6 +165,7 @@ export function registerJournalTools(
             memo: data.memo,
             reference: data.reference ?? null,
             lines: toLineDrafts(data.lines),
+            ...(data.autoReverse ? { sourceType: "ADJUSTMENT" as const } : {}),
           };
           const entry = await prisma.$transaction((tx) =>
             data.post ? postNewJournal(tx, input, hermesActor()) : createDraftJournal(tx, input, hermesActor())
@@ -174,7 +176,7 @@ export function registerJournalTools(
   ));
 
   handlers.set("journal_post", defineTool(
-    "Post a draft journal: checks that it balances, allocates the next journal number and makes it permanent. Cannot be undone except by a reversal. A broken rule is returned as { error, code, problems }.",
+    "Post a draft journal: checks that it balances, allocates the next journal number and makes it permanent. Cannot be undone except by a reversal. A draft saved with autoReverse (sourceType ADJUSTMENT) also posts its reversal, dated the next day. A broken rule is returned as { error, code, problems }.",
     {
       type: "object",
       properties: { id: { type: "string", description: "The draft journal's id" } },

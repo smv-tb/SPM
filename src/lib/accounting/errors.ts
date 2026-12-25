@@ -14,7 +14,9 @@ export type JournalProblemCode =
   | "ACCOUNT_CURRENCY"
   | "COMPANY_NEEDED"
   | "COMPANY_CURRENCY"
-  | "UNKNOWN_COMPANY";
+  | "UNKNOWN_COMPANY"
+  | "NOT_YEAR_END"
+  | "NOT_ADJUSTABLE";
 
 /** A broken rule, reported per document line where it belongs to one. */
 export interface RuleProblem {

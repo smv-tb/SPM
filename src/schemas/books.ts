@@ -77,6 +77,11 @@ export const journalSchema = z.object({
   lines: z.array(journalLineSchema).min(1, "Add at least one line").max(200),
   /** Post immediately rather than leaving a draft. */
   post: z.boolean().default(false),
+  /**
+   * An accrual or prepayment: dated a year end and reversed the next day when
+   * posted. Left out on an update, the draft stays as it was.
+   */
+  autoReverse: z.boolean().optional(),
 });
 
 /**

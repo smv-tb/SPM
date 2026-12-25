@@ -7,7 +7,8 @@ import { toPence } from "@/lib/money";
 import { serializeLine } from "@/lib/accounting/serialize";
 import { ledgerDateKey } from "@/lib/accounting/dates";
 import { journalDocument, journalDocumentInclude, receiptMeta } from "@/lib/accounting/journal-receipts";
-import { lineNeedsReceipt, receiptRefusal } from "@/lib/accounting/receipts";
+import { lineNeedsReceipt, NO_RECEIPT_SOURCES, receiptRefusal } from "@/lib/accounting/receipts";
+import { loadBooksYear } from "@/lib/accounting/year-end-query";
 import { JournalDetailClient, type JournalDetail } from "./journal-detail-client";
 
 interface PageProps {
@@ -20,7 +21,7 @@ export default async function JournalPage({ params }: PageProps) {
   if (!hasPermission(session, "books:view")) redirect("/dashboard");
 
   const { id } = await params;
-  const [entry, accounts, companies] = await Promise.all([
+  const [entry, accounts, companies, year] = await Promise.all([
     prisma.journalEntry.findUnique({
       where: { id },
       include: {
@@ -53,6 +54,7 @@ export default async function JournalPage({ params }: PageProps) {
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    loadBooksYear(prisma),
   ]);
 
   if (!entry) notFound();
@@ -61,7 +63,9 @@ export default async function JournalPage({ params }: PageProps) {
   const receipts = {
     refusal: receiptRefusal({ sourceType: entry.sourceType, document }),
     bill: entry.bill ? { id: entry.bill.id, attachments: entry.bill._count.attachments } : null,
-    spends: entry.lines.some((line) => lineNeedsReceipt({ debit: toPence(line.debit), account: line.account })),
+    spends:
+      !(NO_RECEIPT_SOURCES as readonly string[]).includes(entry.sourceType) &&
+      entry.lines.some((line) => lineNeedsReceipt({ debit: toPence(line.debit), account: line.account })),
     receipts: entry.attachments.map((a) => ({
       id: a.id,
       fileName: a.fileName,
@@ -106,6 +110,7 @@ export default async function JournalPage({ params }: PageProps) {
       accounts={accounts}
       companies={companies}
       canPost={hasPermission(session, "books:post")}
+      year={year}
       receipts={receipts}
       currentUserId={session.user?.id ?? null}
     />

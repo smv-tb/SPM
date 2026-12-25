@@ -51,6 +51,7 @@ export const PUT = withErrorHandler(async (req: NextRequest, { params }: RouteCo
         memo: data.memo,
         reference: data.reference ?? null,
         lines: toLineDrafts(data.lines),
+        ...(data.autoReverse === undefined ? {} : { sourceType: data.autoReverse ? ("ADJUSTMENT" as const) : ("MANUAL" as const) }),
       },
       guard.ctx.actor
     )

@@ -511,6 +511,13 @@ reversals and a bill's journal, and the same rules tried with raw SQL. In
 npx tsx prisma/checks/journal-receipts-service.ts
 ```
 
+## Accruals and prepayments — `adjustment-service.ts`
+
+An auto-reversing journal and its reversal post together, at once or from a
+draft; the balance is there at the year end and gone the next day; and one that
+is refused (not a year end, a bank account, corporation tax) writes nothing and
+uses no number. In `yarn test:db`; re-runnable.
+
 ## Year end — `year-end-service.ts`
 
 Works out a year's checklist, acknowledges a warning through the service

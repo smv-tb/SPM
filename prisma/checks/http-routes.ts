@@ -454,6 +454,18 @@ async function main() {
   const repost = await api(pm, `/api/books/journals/${draft.body.id}/post`, { method: "POST" });
   check("a posted journal cannot be posted twice", repost.status === 409, `got ${repost.status}`);
 
+  // An accrual saved as a draft, then posted: the reversal comes with it. The refusal names the year end.
+  const accrual = (date: string, extra: object) => ({
+    method: "POST",
+    body: JSON.stringify({ date, memo: "Audit fee accrued", lines: [{ accountId: rent.id, debit: "7.00" }, { accountId: byCode.get("2150").id, credit: "7.00" }], ...extra }),
+  });
+  const midYear = await api(pm, "/api/books/journals", accrual("2062-06-15", { autoReverse: true, post: true }));
+  check("an auto-reversing journal off the year end is refused", midYear.status === 422 && midYear.body?.problems?.[0]?.code === "NOT_YEAR_END", JSON.stringify(midYear.body));
+  const accrued = await api(pm, "/api/books/journals", accrual(/\d{4}-\d{2}-\d{2}/.exec(midYear.body?.problems?.[0]?.message ?? "")?.[0] ?? "", { autoReverse: true }));
+  check("one can be saved as a draft", accrued.status === 201 && accrued.body?.sourceType === "ADJUSTMENT" && !accrued.body?.reversedBy, JSON.stringify(accrued.body));
+  const accruedPosted = await api(pm, `/api/books/journals/${accrued.body?.id}/post`, { method: "POST" });
+  check("posting the draft posts its reversal", accruedPosted.status === 200 && accruedPosted.body?.reversedBy?.number === accruedPosted.body?.number + 1, JSON.stringify(accruedPosted.body));
+
   const editPosted = await api(pm, `/api/books/journals/${draft.body.id}`, {
     method: "PUT",
     body: journal("2026-05-10", "Tampering", [

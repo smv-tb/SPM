@@ -17,8 +17,8 @@ export const MAX_RECEIPTS_PER_JOURNAL = 10;
 /** A wrong file can be taken off by whoever uploaded it within this long; after that it is evidence. */
 export const RECEIPT_REMOVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-/** Journal source types that never need a receipt: a reversal undoes, an opening balance carries forward. */
-export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE", "REVALUATION"] as const;
+/** Journal source types that never need a receipt: a reversal undoes, an opening balance carries forward, an accrual is a cost not billed yet or one whose bill is already on file. */
+export const NO_RECEIPT_SOURCES = ["REVERSAL", "OPENING_BALANCE", "REVALUATION", "ADJUSTMENT"] as const;
 
 /** The document that posted a journal, if any; its paperwork lives there. */
 export type JournalDocument = "invoice" | "credit note" | "customer payment" | "bill" | "supplier payment" | "share allotment";

@@ -41,6 +41,8 @@ export interface AccountRef {
   isArchived: boolean;
   /** Set when this is a bank account kept in another currency. */
   currency?: string | null;
+  /** A bank account or card. */
+  isBank?: boolean;
   /** One of the accounts for connected companies: each line must say which. */
   perCompany?: boolean;
   /** One of those two for loans, which are in the currency agreed with the company. */

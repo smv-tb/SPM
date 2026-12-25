@@ -6,12 +6,13 @@ import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { toPence } from "@/lib/money";
 import { ledgerDateKey, toLedgerDate } from "@/lib/accounting/dates";
+import { loadBooksYear } from "@/lib/accounting/year-end-query";
 import { JournalsClient, type JournalRow } from "./journals-client";
 
 const PAGE_SIZE = 50;
 
 interface PageProps {
-  searchParams: Promise<{ status?: string; from?: string; to?: string; page?: string }>;
+  searchParams: Promise<{ status?: string; from?: string; to?: string; page?: string; adjust?: string }>;
 }
 
 export default async function JournalsPage({ searchParams }: PageProps) {
@@ -30,6 +31,7 @@ export default async function JournalsPage({ searchParams }: PageProps) {
       return null;
     }
   };
+  const adjust = parse(params.adjust);
   const from = parse(params.from);
   const to = parse(params.to);
 
@@ -46,7 +48,7 @@ export default async function JournalsPage({ searchParams }: PageProps) {
   // instead of an empty table that looks like "no journals".
   const page = Math.min(Math.max(1, Math.floor(Number(params.page)) || 1), lastPage);
 
-  const [entries, accounts, companies] = await Promise.all([
+  const [entries, accounts, companies, year] = await Promise.all([
     prisma.journalEntry.findMany({
       where,
       include: { lines: { select: { debit: true } } },
@@ -64,6 +66,7 @@ export default async function JournalsPage({ searchParams }: PageProps) {
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    loadBooksYear(prisma),
   ]);
 
   const rows: JournalRow[] = entries.map((entry) => ({
@@ -83,6 +86,8 @@ export default async function JournalsPage({ searchParams }: PageProps) {
       accounts={accounts}
       companies={companies}
       canPost={hasPermission(session, "books:post")}
+      year={year}
+      adjustYearEnd={adjust ? ledgerDateKey(adjust) : null}
       filters={{ status, from: from ? ledgerDateKey(from) : "", to: to ? ledgerDateKey(to) : "" }}
       pagination={{ page, pageSize: PAGE_SIZE, total }}
     />

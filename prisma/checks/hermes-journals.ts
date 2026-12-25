@@ -103,6 +103,24 @@ async function main() {
   const audit = await prisma.auditLog.findFirst({ where: { entityType: "JournalEntry", entityId: posted.id }, orderBy: { occurredAt: "desc" } });
   check("it is audited as Hermes", audit?.actorType === "HERMES", audit);
 
+  // An accrual, reversed for the next year by the same call. The date refused first says which day to use.
+  const accrual = (on: string) =>
+    call("journal_create", {
+      date: on,
+      memo: `Hermes auto-reversing ${RUN}`,
+      post: true,
+      autoReverse: true,
+      lines: [
+        { accountCode: expense.code, debit: "5.00" },
+        { accountCode: "2150", credit: "5.00" },
+      ],
+    });
+  const midYear = await accrual("2061-06-15");
+  const yearEnd = /\d{4}-\d{2}-\d{2}/.exec(midYear.problems?.[0]?.message ?? "")?.[0] ?? "";
+  check("an auto-reversing journal off the year end is refused, with the right day", midYear.problems?.[0]?.code === "NOT_YEAR_END" && yearEnd !== "", midYear);
+  const autoReversed = await accrual(yearEnd);
+  check("on the year end it posts with its reversal", autoReversed.status === "POSTED" && autoReversed.reversedBy?.number === autoReversed.number + 1, autoReversed);
+
   const unbalanced = await call("journal_create", {
     date,
     memo: `Hermes unbalanced ${RUN}`,
@@ -115,7 +133,7 @@ async function main() {
   check("an unbalanced journal is not posted", unbalanced.code !== undefined && unbalanced.id === undefined, unbalanced);
   check(
     "and takes no journal number",
-    (await prisma.companySettings.findFirstOrThrow()).nextJournalNumber === before + 1
+    (await prisma.companySettings.findFirstOrThrow()).nextJournalNumber === before + 3
   );
 
   const again = await call("journal_post", { id: posted.id });
