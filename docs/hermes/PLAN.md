@@ -90,6 +90,7 @@ These are thin wrappers over the existing query modules. No new rules.
 - [x] **H4.4** `vat_return_preview` (read only; filing stays human).
 - [x] **H4.5** `invoice_list/get`, `bill_list/get`, `contact_list/get` with `amountDue` from the serializers. No bank numbers beyond `maskNumber`. *(Contacts leave out `notes`; bill attachments are names only.)*
 - [x] **H4.6** `funding_cash_flow`, `funding_variance` (`?by=`), `dashboard_summary`, all through `src/lib/funding.ts` / `variance.ts`. *(The route logic moved to `src/lib/cash-flow.ts` and `src/lib/variance-query.ts`, which both the web routes and Hermes call. Each needs a `projectId` when more than one project is active, rather than adding projects together.)*
+- [x] **H4.7** *(done 2026-12-24)* Share register, read only: `share_register_view` (register of members and statement of capital as at a date, via `loadShareRegister`), `share_class_list`, `share_member_list`, `share_event_list` (paged, by class, member or kind). Member addresses are left out under `read`. No allot, transfer, cancel or subdivide tools: an allotment posts to the ledger and events cannot be undone, so those stay in the app until they have their own scope.
 
 ### H5: Drafting, with posting left to people (`books:draft`)
 Roadmap 10.1: Hermes prepares, a person approves on the web (with separation of duties and step-up where those apply).
