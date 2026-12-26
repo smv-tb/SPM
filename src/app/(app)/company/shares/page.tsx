@@ -6,6 +6,7 @@ import { hasPermission } from "@/lib/permissions";
 import { calendarDateKey, ledgerDateKey, toLedgerDate } from "@/lib/accounting/dates";
 import { loadShareRegister } from "@/lib/companies-house/share-register-query";
 import { serializeShareClass, serializeShareEvent, serializeShareMember } from "@/lib/companies-house/serialize";
+import { listEquityScenarios, serializeEquityScenario } from "@/lib/company/equity-model";
 import { SharesClient } from "./shares-client";
 
 const EVENT_LIMIT = 200;
@@ -26,7 +27,7 @@ export default async function SharesPage({ searchParams }: { searchParams: Promi
 
   const asAt = validAsAt((await searchParams).asAt);
 
-  const [register, classes, members, events, subdivisions, eventCount, banks] = await Promise.all([
+  const [register, classes, members, events, subdivisions, eventCount, banks, scenarios] = await Promise.all([
     loadShareRegister(prisma, asAt),
     prisma.shareClass.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.shareMember.findMany({ orderBy: { name: "asc" } }),
@@ -39,6 +40,7 @@ export default async function SharesPage({ searchParams }: { searchParams: Promi
       orderBy: { code: "asc" },
       select: { id: true, code: true, name: true },
     }),
+    listEquityScenarios(prisma),
   ]);
 
   return (
@@ -52,6 +54,7 @@ export default async function SharesPage({ searchParams }: { searchParams: Promi
       subdivisions={subdivisions.map(serializeShareEvent)}
       eventCount={eventCount}
       banks={banks}
+      model={scenarios.map(serializeEquityScenario)}
       canEdit={hasPermission(session, "company:register")}
     />
   );

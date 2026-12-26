@@ -1996,6 +1996,56 @@ model ShareEvent {
   @@map("share_events")
 }
 
+// ─── Equity model (non-statutory cap-table plan; see src/lib/company/equity-model.ts) ──
+// What the cap table is planned to look like, as opposed to the register of members.
+// Nothing here is a share in issue: the register and the ledger are never read or written.
+
+enum EquityModelStatus {
+  /// A model line reflecting shares already issued in the register.
+  ISSUED
+  /// A share or option promise, not yet issued.
+  PROMISED
+  /// Offered, conditional or awaiting an answer.
+  OFFERED
+  /// A pool of options to create.
+  RESERVED
+  /// A model placeholder, not a real promise.
+  PLACEHOLDER
+  /// A future issue, such as the SEIS round.
+  PLANNED
+}
+
+model EquityScenario {
+  id         String   @id @default(uuid())
+  name       String   @unique
+  /// The model total the percentages divide by.
+  baseShares Int
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  rows EquityModelRow[]
+
+  @@map("equity_scenarios")
+}
+
+model EquityModelRow {
+  id         String             @id @default(uuid())
+  scenarioId String
+  holder     String
+  instrument String
+  status     EquityModelStatus
+  shares     Int
+  note       String?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  scenario EquityScenario @relation(fields: [scenarioId], references: [id], onDelete: Restrict)
+
+  @@index([scenarioId])
+  @@map("equity_model_rows")
+}
+
 // ─── Year-end (Phase 9; design in docs/accounting/PHASE-9-PLAN.md) ──────────
 
 enum FinancialYearStatus {
