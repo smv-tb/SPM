@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { SharesClient } from "../shares-client";
+
+type EquityModel = ComponentProps<typeof SharesClient>["model"];
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -22,6 +25,7 @@ const props = {
   events: [],
   eventCount: 0,
   banks: [],
+  model: [] as EquityModel,
   canEdit: true,
 };
 
@@ -100,6 +104,91 @@ describe("member dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert")).toHaveTextContent("Service address is required.");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("equity model tab", () => {
+  const scenario: EquityModel[number] = {
+    id: "s1", name: "Pre-round A", baseShares: 1_000_000, note: null,
+    rows: [
+      { id: "r1", scenarioId: "s1", holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder" },
+      { id: "r2", scenarioId: "s1", holder: "Founding team", instrument: "Ordinary shares", status: "PLACEHOLDER", shares: 50_000, note: "5% placeholder" },
+    ],
+  };
+  const byModel = (model: typeof props.model) => {
+    const { unmount } = render(<SharesClient {...props} model={model} />);
+    const text = document.body.textContent;
+    unmount();
+    return text;
+  };
+
+  it("always says the plan is not the register", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Non-statutory plan. These rows are not shares in issue and do not change the register or the statement of capital.")).toBeInTheDocument();
+  });
+
+  it("shows each row's holder, status and percent of the model base", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Ibraheem Hamza")).toBeInTheDocument();
+    expect(screen.getByText("Issued")).toBeInTheDocument();
+    expect(screen.getByText("81.00%")).toBeInTheDocument();
+  });
+
+  it("shows a placeholder row as a placeholder", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Founding team")).toBeInTheDocument();
+    expect(screen.getByText("Placeholder")).toBeInTheDocument();
+  });
+
+  it("adds up what is allocated", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Allocated 860,000 of 1,000,000 (86.00%), 140,000 unallocated")).toBeInTheDocument();
+  });
+
+  it("never feeds the register: its totals are the same with and without model rows", () => {
+    const register = {
+      statement: {
+        classes: [{ classId: "c1", name: "Ordinary", nominalPerShare: "0.01", shares: 100, aggregateNominalPence: 100, aggregateUnpaidPence: 0 }],
+        totalShares: 100, totalNominalPence: 100, totalUnpaidPence: 0,
+      },
+      members: [{ memberId: "m1", name: "Alice Example", address: "1 High Street", classId: "c1", className: "Ordinary", shares: 100 }],
+    };
+    const withModel = (model: EquityModel) => {
+      const { unmount } = render(<SharesClient {...props} register={register} model={model} />);
+      const text = document.body.textContent;
+      unmount();
+      return text;
+    };
+    expect(withModel([scenario])).toBe(withModel([]));
+  });
+
+  it("names a blank row field instead of sending it", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add row/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Holder, Instrument and Shares / options are required.");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("posts a new row to the equity rows route", async () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add row/ }));
+    fireEvent.change(screen.getByLabelText("Holder"), { target: { value: "Alice Example" } });
+    fireEvent.change(screen.getByLabelText("Instrument"), { target: { value: "EMI options" } });
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "RESERVED" } });
+    fireEvent.change(screen.getByLabelText("Shares / options"), { target: { value: "100000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/company/equity-rows");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      scenarioId: "s1", holder: "Alice Example", instrument: "EMI options", status: "RESERVED", shares: 100000, note: null,
+    });
   });
 });
 

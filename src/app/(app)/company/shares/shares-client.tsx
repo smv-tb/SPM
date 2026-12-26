@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
 import { formatPence } from "@/lib/money";
 import { allotmentPostingPence, nominalOn, parseMicro, ShareRegisterError } from "@/lib/companies-house/share-register";
+import { rowPercent, scenarioSummary, type EquityStatus } from "@/lib/company/equity-model";
 import { PieChart, Plus } from "lucide-react";
 
 interface ClassRow { id: string; name: string; currency: string; nominalValue: string; rights: string; archived: boolean }
@@ -26,6 +27,8 @@ interface EventRow {
   pricePerShare: string | null; unpaidPerShare: string | null; consideration: string | null;
   considerationNote: string | null; authority: string | null; journalId: string | null;
 }
+interface ModelRow { id: string; scenarioId: string; holder: string; instrument: string; status: EquityStatus; shares: number; note: string | null }
+interface ModelScenario { id: string; name: string; baseShares: number; note: string | null; rows: ModelRow[] }
 interface Register {
   statement: {
     classes: { classId: string; name: string; nominalPerShare: string; shares: number; aggregateNominalPence: number; aggregateUnpaidPence: number }[];
@@ -45,13 +48,19 @@ interface Props {
   subdivisions?: EventRow[];
   eventCount: number;
   banks: { id: string; code: string; name: string }[];
+  /** The non-statutory plan; never read by the register tabs. */
+  model: ModelScenario[];
   canEdit: boolean;
 }
 
-type Tab = "register" | "events" | "classes" | "members";
+type Tab = "register" | "events" | "classes" | "members" | "model";
 type EventKind = "ALLOTMENT" | "TRANSFER" | "CANCELLATION" | "SUBDIVISION";
 
 const KIND_LABEL: Record<string, string> = { ALLOTMENT: "Allotment", TRANSFER: "Transfer", CANCELLATION: "Cancellation", SUBDIVISION: "Subdivision" };
+const STATUS_LABEL: Record<EquityStatus, string> = {
+  ISSUED: "Issued", PROMISED: "Promised", OFFERED: "Offered", RESERVED: "Reserved",
+  PLACEHOLDER: "Placeholder", PLANNED: "Planned",
+};
 const number = new Intl.NumberFormat("en-GB");
 
 /** Names a field in a server message, which on its own says only "Too small". */
@@ -60,6 +69,7 @@ const FIELD_LABEL: Record<string, string> = {
   date: "Date", shares: "Number of shares", pricePerShare: "Price per share", unpaidPerShare: "Unpaid per share",
   sharesBefore: "Shares before", sharesAfter: "Shares after", nominalBefore: "Nominal value before", nominalAfter: "Nominal value after",
   authority: "Authority", considerationNote: "Consideration note",
+  baseShares: "Model base shares", holder: "Holder", instrument: "Instrument", status: "Status", note: "Note",
 };
 
 /** "Rights is required." / "Name and Rights are required." — checked before sending, so the person is told what to fill in. */
@@ -76,7 +86,10 @@ interface EventForm {
   sharesBefore: string; nominalBefore: string; sharesAfter: string; nominalAfter: string;
 }
 
-export function SharesClient({ asAt, today, register, classes, members, events, subdivisions = [], eventCount, banks, canEdit }: Props) {
+interface ScenarioForm { id?: string; isNew: boolean; name: string; baseShares: string; note: string }
+interface RowForm { id?: string; isNew: boolean; scenarioId: string; holder: string; instrument: string; status: EquityStatus; shares: string; note: string }
+
+export function SharesClient({ asAt, today, register, classes, members, events, subdivisions = [], eventCount, banks, model, canEdit }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("register");
   const [busy, setBusy] = useState(false);
@@ -84,6 +97,12 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   const [classForm, setClassForm] = useState<(Partial<ClassRow> & { isNew: boolean }) | null>(null);
   const [memberForm, setMemberForm] = useState<(Partial<MemberRow> & { isNew: boolean }) | null>(null);
   const [eventForm, setEventForm] = useState<EventForm | null>(null);
+  const [scenarioForm, setScenarioForm] = useState<ScenarioForm | null>(null);
+  const [rowForm, setRowForm] = useState<RowForm | null>(null);
+  const [scenarioId, setScenarioId] = useState(model[0]?.id ?? "");
+
+  const selected = model.find((s) => s.id === scenarioId) ?? model[0];
+  const summary = selected ? scenarioSummary(selected, selected.rows) : null;
 
   const liveClasses = classes.filter((c) => !c.archived);
   const liveMembers = members.filter((m) => !m.archived);
@@ -113,6 +132,8 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   const closeClass = () => { setClassForm(null); setError(""); };
   const closeMember = () => { setMemberForm(null); setError(""); };
   const closeEvent = () => { setEventForm(null); setError(""); };
+  const closeScenario = () => { setScenarioForm(null); setError(""); };
+  const closeRow = () => { setRowForm(null); setError(""); };
 
   function openEvent(kind: EventKind) {
     setError("");
@@ -190,6 +211,52 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
     if (await send("/api/company/share-events", "POST", body)) closeEvent();
   }
 
+  async function saveScenario() {
+    if (!scenarioForm) return;
+    const f = scenarioForm;
+    const missing = requiredMessage([
+      ...(!f.name.trim() ? ["Name"] : []),
+      ...(!f.baseShares.trim() ? ["Model base shares"] : []),
+    ]);
+    if (missing) { setError(missing); return; }
+    const body = { name: f.name, baseShares: Number(f.baseShares), note: f.note.trim() || null };
+    const ok = await send(
+      f.isNew ? "/api/company/equity-scenarios" : `/api/company/equity-scenarios/${f.id}`,
+      f.isNew ? "POST" : "PATCH",
+      body,
+    );
+    if (ok) closeScenario();
+  }
+
+  async function saveRow() {
+    if (!rowForm) return;
+    const f = rowForm;
+    const missing = requiredMessage([
+      ...(!f.holder.trim() ? ["Holder"] : []),
+      ...(!f.instrument.trim() ? ["Instrument"] : []),
+      ...(!f.shares.trim() ? ["Shares / options"] : []),
+    ]);
+    if (missing) { setError(missing); return; }
+    const fields = {
+      holder: f.holder, instrument: f.instrument, status: f.status,
+      shares: Number(f.shares), note: f.note.trim() || null,
+    };
+    const ok = await send(
+      f.isNew ? "/api/company/equity-rows" : `/api/company/equity-rows/${f.id}`,
+      f.isNew ? "POST" : "PATCH",
+      f.isNew ? { scenarioId: f.scenarioId, ...fields } : fields,
+    );
+    if (ok) closeRow();
+  }
+
+  async function removeScenario() {
+    if (selected) await send(`/api/company/equity-scenarios/${selected.id}`, "DELETE", {});
+  }
+
+  async function removeRow(id: string) {
+    await send(`/api/company/equity-rows/${id}`, "DELETE", {});
+  }
+
   // What an allotment will post, worked out with the same rules the server uses.
   const preview = useMemo(() => {
     if (!eventForm || eventForm.kind !== "ALLOTMENT" || eventForm.consideration !== "CASH" || !eventForm.postToLedger) return null;
@@ -216,6 +283,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   const tabs: { id: Tab; label: string }[] = [
     { id: "register", label: "Register" }, { id: "events", label: "History" },
     { id: "classes", label: "Share classes" }, { id: "members", label: "Members" },
+    { id: "model", label: "Equity model" },
   ];
 
   return (
@@ -245,7 +313,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
           ))}
         </div>
 
-        {error && !eventForm && !classForm && !memberForm && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && !eventForm && !classForm && !memberForm && !scenarioForm && !rowForm && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
         {tab === "register" && (
           <>
@@ -453,6 +521,105 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
             </CardContent>
           </Card>
         )}
+        {tab === "model" && (
+          <Card>
+            <CardContent className="px-0 py-0">
+              <div className="px-5 pt-4 space-y-4">
+                <p role="note" className="rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm">
+                  Non-statutory plan. These rows are not shares in issue and do not change the register or the statement of capital.
+                </p>
+                {model.length === 0 ? (
+                  <EmptyState
+                    icon={PieChart}
+                    title="No equity model yet"
+                    description="Add a scenario to plan the cap table. These rows never change the share register."
+                    actionLabel={canEdit ? "Add scenario" : undefined}
+                    onAction={canEdit ? () => { setError(""); setScenarioForm({ isNew: true, name: "", baseShares: "", note: "" }); } : undefined}
+                  />
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="min-w-64">
+                        <FormLabel htmlFor="model-scenario">Scenario</FormLabel>
+                        <Select id="model-scenario" value={selected?.id ?? ""} onChange={(e) => setScenarioId(e.target.value)}>
+                          {model.map((s) => <option key={s.id} value={s.id}>{s.name} — base {number.format(s.baseShares)}</option>)}
+                        </Select>
+                      </div>
+                      {selected && <p className="pb-2 text-xs text-muted-foreground">Model base {number.format(selected.baseShares)} shares</p>}
+                      {canEdit && (
+                        <div className="ml-auto flex gap-2 pb-0.5">
+                          <Button size="sm" variant="outline" onClick={() => { setError(""); setScenarioForm({ isNew: true, name: "", baseShares: "", note: "" }); }}>
+                            <Plus className="w-3.5 h-3.5" /> Add scenario
+                          </Button>
+                          {selected && (<>
+                            <Button size="sm" variant="outline" onClick={() => { setError(""); setScenarioForm({ id: selected.id, isNew: false, name: selected.name, baseShares: String(selected.baseShares), note: selected.note ?? "" }); }}>
+                              Edit scenario
+                            </Button>
+                            <Button size="sm" variant="ghost" disabled={busy} onClick={removeScenario}>Delete scenario</Button>
+                          </>)}
+                        </div>
+                      )}
+                    </div>
+
+                    {selected && (
+                      <>
+                        <div className="flex justify-end">
+                          {canEdit && (
+                            <Button size="sm" onClick={() => { setError(""); setRowForm({ isNew: true, scenarioId: selected.id, holder: "", instrument: "", status: "ISSUED", shares: "", note: "" }); }}>
+                              <Plus className="w-3.5 h-3.5" /> Add row
+                            </Button>
+                          )}
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-sm">
+                            <thead className="text-xs uppercase tracking-wider text-muted-foreground">
+                              <tr className="border-b border-border">
+                                <th className="px-5 py-3 text-left font-semibold">Holder</th>
+                                <th className="px-3 py-3 text-left font-semibold">Instrument</th>
+                                <th className="px-3 py-3 text-left font-semibold">Status</th>
+                                <th className="px-3 py-3 text-right font-semibold">Shares / options</th>
+                                <th className="px-3 py-3 text-right font-semibold">% of total</th>
+                                <th className="px-3 py-3 text-left font-semibold">Notes</th>
+                                <th className="px-5 py-3" />
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                              {selected.rows.length === 0 ? (
+                                <tr><td colSpan={7} className="px-5 py-6 text-sm text-muted-foreground">No rows in this scenario yet.</td></tr>
+                              ) : selected.rows.map((row) => (
+                                <tr key={row.id}>
+                                  <td className="px-5 py-3 font-medium">{row.holder}</td>
+                                  <td className="px-3 py-3 text-muted-foreground">{row.instrument}</td>
+                                  <td className="px-3 py-3">{STATUS_LABEL[row.status]}</td>
+                                  <td className="px-3 py-3 text-right tabular-nums">{number.format(row.shares)}</td>
+                                  <td className="px-3 py-3 text-right tabular-nums">{rowPercent(row.shares, selected.baseShares)}%</td>
+                                  <td className="px-3 py-3 text-muted-foreground max-w-xs truncate">{row.note ?? "—"}</td>
+                                  <td className="px-5 py-3 text-right whitespace-nowrap">
+                                    {canEdit && (<>
+                                      <Button variant="ghost" size="sm" onClick={() => { setError(""); setRowForm({ id: row.id, isNew: false, scenarioId: row.scenarioId, holder: row.holder, instrument: row.instrument, status: row.status, shares: String(row.shares), note: row.note ?? "" }); }}>Edit</Button>
+                                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => removeRow(row.id)}>Delete</Button>
+                                    </>)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+              {summary && selected && (
+                <p className="border-t border-border px-5 py-3 text-sm text-muted-foreground tabular-nums">
+                  {summary.balanced
+                    ? `Allocated ${number.format(summary.allocatedShares)} of ${number.format(selected.baseShares)} (${summary.allocatedPercent}%)`
+                    : `Allocated ${number.format(summary.allocatedShares)} of ${number.format(selected.baseShares)} (${summary.allocatedPercent}%), ${number.format(Math.abs(summary.unallocatedShares))} ${summary.unallocatedShares < 0 ? "over-allocated" : "unallocated"}`}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </main>
 
       {/* Class */}
@@ -604,6 +771,57 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
             <DialogFooter>
               <Button variant="outline" onClick={closeEvent}>Cancel</Button>
               <Button onClick={saveEvent} disabled={busy}>{busy ? "Saving…" : "Record"}</Button>
+            </DialogFooter>
+          </>)}
+        </DialogContent>
+      </Dialog>
+
+      {/* Equity scenario */}
+      <Dialog open={scenarioForm !== null} onOpenChange={(o) => !o && closeScenario()}>
+        <DialogContent className="max-w-lg">
+          {scenarioForm && (<>
+            <DialogHeader><DialogTitle>{scenarioForm.isNew ? "Add scenario" : scenarioForm.name}</DialogTitle></DialogHeader>
+            <div className="space-y-3">
+              <div><FormLabel htmlFor="scenario-name">Name</FormLabel>
+                <Input id="scenario-name" maxLength={80} value={scenarioForm.name} onChange={(e) => setScenarioForm({ ...scenarioForm, name: e.target.value })} /></div>
+              <div><FormLabel htmlFor="scenario-base">Model base shares</FormLabel>
+                <Input id="scenario-base" inputMode="numeric" value={scenarioForm.baseShares} onChange={(e) => setScenarioForm({ ...scenarioForm, baseShares: e.target.value.replace(/[^\d]/g, "") })} />
+                <p className="mt-1 text-xs text-muted-foreground">Percentages divide by this. It need not match the register.</p></div>
+              <div><FormLabel htmlFor="scenario-note">Note</FormLabel>
+                <Textarea id="scenario-note" maxLength={500} rows={2} value={scenarioForm.note} onChange={(e) => setScenarioForm({ ...scenarioForm, note: e.target.value })} /></div>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={closeScenario}>Cancel</Button>
+              <Button onClick={saveScenario} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
+            </DialogFooter>
+          </>)}
+        </DialogContent>
+      </Dialog>
+
+      {/* Equity model row */}
+      <Dialog open={rowForm !== null} onOpenChange={(o) => !o && closeRow()}>
+        <DialogContent className="max-w-lg">
+          {rowForm && (<>
+            <DialogHeader><DialogTitle>{rowForm.isNew ? "Add row" : rowForm.holder}</DialogTitle></DialogHeader>
+            <div className="space-y-3">
+              <div><FormLabel htmlFor="row-holder">Holder</FormLabel>
+                <Input id="row-holder" maxLength={120} value={rowForm.holder} onChange={(e) => setRowForm({ ...rowForm, holder: e.target.value })} /></div>
+              <div><FormLabel htmlFor="row-instrument">Instrument</FormLabel>
+                <Input id="row-instrument" maxLength={60} placeholder="e.g. Ordinary shares" value={rowForm.instrument} onChange={(e) => setRowForm({ ...rowForm, instrument: e.target.value })} /></div>
+              <div><FormLabel htmlFor="row-status">Status</FormLabel>
+                <Select id="row-status" value={rowForm.status} onChange={(e) => setRowForm({ ...rowForm, status: e.target.value as EquityStatus })}>
+                  {(Object.keys(STATUS_LABEL) as EquityStatus[]).map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                </Select></div>
+              <div><FormLabel htmlFor="row-shares">Shares / options</FormLabel>
+                <Input id="row-shares" inputMode="numeric" value={rowForm.shares} onChange={(e) => setRowForm({ ...rowForm, shares: e.target.value.replace(/[^\d]/g, "") })} /></div>
+              <div><FormLabel htmlFor="row-note">Note</FormLabel>
+                <Textarea id="row-note" maxLength={500} rows={2} value={rowForm.note} onChange={(e) => setRowForm({ ...rowForm, note: e.target.value })} /></div>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={closeRow}>Cancel</Button>
+              <Button onClick={saveRow} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
             </DialogFooter>
           </>)}
         </DialogContent>
