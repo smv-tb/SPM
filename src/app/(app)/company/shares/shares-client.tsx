@@ -565,7 +565,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                       <>
                         <div className="flex justify-end">
                           {canEdit && (
-                            <Button size="sm" onClick={() => { setError(""); setRowForm({ isNew: true, scenarioId: selected.id, holder: "", instrument: "", status: "ISSUED", shares: "", note: "" }); }}>
+                            <Button size="sm" onClick={() => { setError(""); setRowForm({ isNew: true, scenarioId: selected.id, holder: "", instrument: "", status: "PLACEHOLDER", shares: "", note: "" }); }}>
                               <Plus className="w-3.5 h-3.5" /> Add row
                             </Button>
                           )}
