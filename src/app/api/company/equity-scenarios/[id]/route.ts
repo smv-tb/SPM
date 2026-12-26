@@ -11,12 +11,13 @@ type RouteContext = { params: Promise<{ id: string }> };
 export const PATCH = withErrorHandler(async (req: Request, { params }: RouteContext) => {
   const guard = await requireBooks(req, "company:register");
   if (!guard.ok) return guard.response;
-  const validation = equityScenarioUpdateSchema.safeParse(await req.json());
+  const parsed = await req.json().catch(() => null);
+  const validation = equityScenarioUpdateSchema.safeParse(parsed);
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
   const { id } = await params;
   const updated = await prisma.$transaction((tx) => updateScenario(tx, id, validation.data, guard.ctx.actor));
-  return NextResponse.json(serializeEquityScenario({ ...updated, rows: [] }));
+  return NextResponse.json(serializeEquityScenario(updated));
 });
 
 export const DELETE = withErrorHandler(async (req: NextRequest, { params }: RouteContext) => {

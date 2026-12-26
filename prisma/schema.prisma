@@ -2017,7 +2017,9 @@ enum EquityModelStatus {
 
 model EquityScenario {
   id         String   @id @default(uuid())
-  name       String   @unique
+  /// Unique case- and trim-insensitively through the index created by
+  /// migration 20261226150000_equity_scenario_name_ci_unique.
+  name       String
   /// The model total the percentages divide by.
   baseShares Int
   note       String?

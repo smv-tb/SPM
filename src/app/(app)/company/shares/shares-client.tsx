@@ -13,9 +13,10 @@ import { FormLabel } from "@/components/ui/form-label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { clientFetch } from "@/lib/client-fetch";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { formatPence } from "@/lib/money";
 import { allotmentPostingPence, nominalOn, parseMicro, ShareRegisterError } from "@/lib/companies-house/share-register";
-import { rowPercent, scenarioSummary, type EquityStatus } from "@/lib/company/equity-model";
+import { rowPercent, scenarioSummary, type EquityStatus } from "@/lib/company/equity-model-rules";
 import { PieChart, Plus } from "lucide-react";
 
 interface ClassRow { id: string; name: string; currency: string; nominalValue: string; rights: string; archived: boolean }
@@ -109,7 +110,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   const className = (id: string | null) => classes.find((c) => c.id === id)?.name ?? "—";
   const memberName = (id: string | null) => members.find((m) => m.id === id)?.name ?? "—";
 
-  async function send(path: string, method: string, body: unknown) {
+  async function send<T = unknown>(path: string, method: string, body: unknown): Promise<T | false> {
     setBusy(true);
     setError("");
     const res = await clientFetch(path, { method, body: JSON.stringify(body) });
@@ -124,8 +125,9 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
       setError(payload.error && payload.error !== "Invalid request data" ? payload.error : detail || payload.error || `Request failed (${res.status})`);
       return false;
     }
+    const saved = (await res.json().catch(() => ({}))) as T;
     router.refresh();
-    return true;
+    return saved;
   }
 
   /** Closing any dialog drops its message, so a refusal does not linger on the page behind it. */
@@ -220,12 +222,14 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
     ]);
     if (missing) { setError(missing); return; }
     const body = { name: f.name, baseShares: Number(f.baseShares), note: f.note.trim() || null };
-    const ok = await send(
+    const saved = await send<{ id: string }>(
       f.isNew ? "/api/company/equity-scenarios" : `/api/company/equity-scenarios/${f.id}`,
       f.isNew ? "POST" : "PATCH",
       body,
     );
-    if (ok) closeScenario();
+    if (!saved) return;
+    if (f.isNew) setScenarioId(saved.id);
+    closeScenario();
   }
 
   async function saveRow() {
@@ -250,11 +254,16 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
   }
 
   async function removeScenario() {
-    if (selected) await send(`/api/company/equity-scenarios/${selected.id}`, "DELETE", {});
+    if (!selected) return;
+    const ok = await confirmDialog({ message: `Delete the scenario "${selected.name}"?`, confirmLabel: "Delete scenario" });
+    if (!ok) return;
+    if (await send(`/api/company/equity-scenarios/${selected.id}`, "DELETE", {})) setScenarioId("");
   }
 
-  async function removeRow(id: string) {
-    await send(`/api/company/equity-rows/${id}`, "DELETE", {});
+  async function removeRow(row: ModelRow) {
+    const ok = await confirmDialog({ message: `Delete the row for ${row.holder}?`, confirmLabel: "Delete row" });
+    if (!ok) return;
+    await send(`/api/company/equity-rows/${row.id}`, "DELETE", {});
   }
 
   // What an allotment will post, worked out with the same rules the server uses.
@@ -597,7 +606,7 @@ export function SharesClient({ asAt, today, register, classes, members, events, 
                                   <td className="px-5 py-3 text-right whitespace-nowrap">
                                     {canEdit && (<>
                                       <Button variant="ghost" size="sm" onClick={() => { setError(""); setRowForm({ id: row.id, isNew: false, scenarioId: row.scenarioId, holder: row.holder, instrument: row.instrument, status: row.status, shares: String(row.shares), note: row.note ?? "" }); }}>Edit</Button>
-                                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => removeRow(row.id)}>Delete</Button>
+                                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => removeRow(row)}>Delete</Button>
                                     </>)}
                                   </td>
                                 </tr>

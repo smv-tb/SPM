@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { SharesClient } from "../shares-client";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 
 type EquityModel = ComponentProps<typeof SharesClient>["model"];
 
@@ -9,6 +10,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
   usePathname: () => "/company/shares",
 }));
+
+vi.mock("@/components/ui/confirm-dialog", () => ({ confirmDialog: vi.fn() }));
 
 /**
  * A blank required box must be caught on the screen and name the field: the
@@ -35,6 +38,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({}) });
   vi.stubGlobal("fetch", fetchMock);
+  vi.mocked(confirmDialog).mockReset();
 });
 
 function openClassDialog() {
@@ -196,6 +200,65 @@ describe("equity model tab", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
       scenarioId: "s1", holder: "Alice Example", instrument: "EMI options", status: "RESERVED", shares: 100000, note: null,
     });
+  });
+
+  it("shows a balanced total", () => {
+    const balanced: EquityModel[number] = {
+      id: "s2", name: "Fully allocated", baseShares: 1_000_000, note: null,
+      rows: [
+        { id: "b1", scenarioId: "s2", holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: null },
+        { id: "b2", scenarioId: "s2", holder: "Founding team", instrument: "Ordinary shares", status: "RESERVED", shares: 190_000, note: null },
+      ],
+    };
+    render(<SharesClient {...props} model={[balanced]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Allocated 1,000,000 of 1,000,000 (100.00%)")).toBeInTheDocument();
+  });
+
+  it("says how far an over-allocated model is over", () => {
+    const over: EquityModel[number] = {
+      id: "s3", name: "Over", baseShares: 100, note: null,
+      rows: [
+        { id: "o1", scenarioId: "s3", holder: "Alice Example", instrument: "Ordinary shares", status: "ISSUED", shares: 60, note: null },
+        { id: "o2", scenarioId: "s3", holder: "Bob Example", instrument: "Options", status: "PLANNED", shares: 90, note: null },
+      ],
+    };
+    render(<SharesClient {...props} model={[over]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    expect(screen.getByText("Allocated 150 of 100 (150.00%), 50 over-allocated")).toBeInTheDocument();
+  });
+
+  it("patches a row without repeating its scenario", async () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/company/equity-rows/r1");
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body).toEqual({
+      holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder",
+    });
+    expect(body).not.toHaveProperty("scenarioId");
+  });
+
+  it("does not delete a row when the confirmation is declined", async () => {
+    vi.mocked(confirmDialog).mockResolvedValue(false);
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    await waitFor(() => expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ message: "Delete the row for Ibraheem Hamza?" })));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes a row once the confirmation is accepted", async () => {
+    vi.mocked(confirmDialog).mockResolvedValue(true);
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/company/equity-rows/r1");
+    expect(fetchMock.mock.calls[0][1].method).toBe("DELETE");
   });
 });
 

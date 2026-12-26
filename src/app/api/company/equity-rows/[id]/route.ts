@@ -11,7 +11,8 @@ type RouteContext = { params: Promise<{ id: string }> };
 export const PATCH = withErrorHandler(async (req: Request, { params }: RouteContext) => {
   const guard = await requireBooks(req, "company:register");
   if (!guard.ok) return guard.response;
-  const validation = equityModelRowUpdateSchema.safeParse(await req.json());
+  const parsed = await req.json().catch(() => null);
+  const validation = equityModelRowUpdateSchema.safeParse(parsed);
   if (!validation.success) return invalidRequest(validation.error.flatten());
 
   const { id } = await params;

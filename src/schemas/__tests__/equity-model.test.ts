@@ -68,4 +68,13 @@ describe("equityModelRowSchema", () => {
     expect(equityModelRowUpdateSchema.safeParse({ shares: 5 }).success).toBe(true);
     expect(equityModelRowUpdateSchema.safeParse({ shares: 0 }).success).toBe(false);
   });
+
+  it("parses an empty patch to an empty object", () => {
+    expect(equityModelRowUpdateSchema.parse({})).toEqual({});
+  });
+
+  it("limits note to 500 characters", () => {
+    expect(acceptsRow({ ...row, note: "x".repeat(500) })).toBe(true);
+    expect(acceptsRow({ ...row, note: "x".repeat(501) })).toBe(false);
+  });
 });

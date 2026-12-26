@@ -1,6 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { AccountingError } from "@/lib/accounting/errors";
 import { recordAudit, type AuditActor } from "@/lib/audit";
+import type { EquityStatus } from "@/lib/company/equity-model-rules";
+
+export { EQUITY_STATUSES, rowPercent, scenarioSummary } from "@/lib/company/equity-model-rules";
+export type { EquityStatus } from "@/lib/company/equity-model-rules";
 
 /**
  * The only code that writes `EquityScenario` and `EquityModelRow`. It never reads
@@ -13,25 +17,10 @@ import { recordAudit, type AuditActor } from "@/lib/audit";
 
 type Tx = Prisma.TransactionClient;
 
-export const EQUITY_STATUSES = ["ISSUED", "PROMISED", "OFFERED", "RESERVED", "PLACEHOLDER", "PLANNED"] as const;
-export type EquityStatus = (typeof EQUITY_STATUSES)[number];
-
-/** Percent of the model base, rounded to 2 places, as a string with 2 decimals. */
-export function rowPercent(shares: number, baseShares: number): string {
-  if (baseShares <= 0) throw new RangeError("Model base shares must be above zero");
-  const basisPoints = Math.round((shares * 10_000) / baseShares);
-  return `${Math.trunc(basisPoints / 100)}.${String(basisPoints % 100).padStart(2, "0")}`;
-}
-
-export function scenarioSummary(scenario: { baseShares: number }, rows: { shares: number }[]) {
-  const allocatedShares = rows.reduce((sum, row) => sum + row.shares, 0);
-  return {
-    allocatedShares,
-    allocatedPercent: rowPercent(allocatedShares, scenario.baseShares),
-    unallocatedShares: scenario.baseShares - allocatedShares,
-    balanced: allocatedShares === scenario.baseShares,
-  };
-}
+/** A Prisma unique-constraint violation, whatever object the generated client throws. */
+const isDuplicate = (error: unknown) => (error as { code?: unknown } | null)?.code === "P2002";
+const duplicateScenario = (name: string) =>
+  new AccountingError("DUPLICATE_SCENARIO", `There is already a scenario called ${name}`, 409);
 
 function text(value: string, what: string, max: number): string {
   const trimmed = value.trim();
@@ -107,9 +96,15 @@ export async function createScenario(tx: Tx, input: EquityScenarioInput, actor: 
 
   const clash = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "equity_scenarios" WHERE lower(btrim("name")) = lower(${name}) LIMIT 1`;
-  if (clash.length > 0) throw new AccountingError("DUPLICATE_SCENARIO", `There is already a scenario called ${name}`, 409);
+  if (clash.length > 0) throw duplicateScenario(name);
 
-  const created = await tx.equityScenario.create({ data: { name, baseShares, note: noteOf(input.note) } });
+  let created;
+  try {
+    created = await tx.equityScenario.create({ data: { name, baseShares, note: noteOf(input.note) } });
+  } catch (error) {
+    if (isDuplicate(error)) throw duplicateScenario(name);
+    throw error;
+  }
   await recordAudit(tx, {
     actor,
     action: "equity_scenario.create",
@@ -127,18 +122,26 @@ export async function updateScenario(tx: Tx, id: string, patch: EquityScenarioPa
   if (!before) throw new AccountingError("NOT_FOUND", "Equity scenario not found", 404);
 
   const data: { name?: string; baseShares?: number; note?: string | null } = {};
+  let newName: string | undefined;
   if (patch.name !== undefined) {
     const name = text(patch.name, "Scenario name", 80);
     const clash = await tx.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "equity_scenarios"
        WHERE lower(btrim("name")) = lower(${name}) AND "id" <> ${id} LIMIT 1`;
-    if (clash.length > 0) throw new AccountingError("DUPLICATE_SCENARIO", `There is already a scenario called ${name}`, 409);
+    if (clash.length > 0) throw duplicateScenario(name);
     data.name = name;
+    newName = name;
   }
   if (patch.baseShares !== undefined) data.baseShares = positive(patch.baseShares, "Model base shares");
   if (patch.note !== undefined) data.note = noteOf(patch.note);
 
-  const after = await tx.equityScenario.update({ where: { id }, data });
+  let after;
+  try {
+    after = await tx.equityScenario.update({ where: { id }, data, include: { rows: { orderBy: { createdAt: "asc" } } } });
+  } catch (error) {
+    if (isDuplicate(error)) throw duplicateScenario(newName ?? before.name);
+    throw error;
+  }
   await recordAudit(tx, {
     actor,
     action: "equity_scenario.update",
