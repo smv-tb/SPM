@@ -35,7 +35,10 @@ describe("adjustmentProblems", () => {
   ];
   const accounts = new Map([
     account("1100"), account("1150"), account("1200"), account("2100"), account("2150"),
-    account("2220"), account("2600", { isBank: true }), account("6510"),
+    account("2200"), account("2220"), account("2300", { perCompany: true, holdsLoans: true }),
+    account("2980", { perCompany: true }), account("2999"),
+    account("3000"), account("3010"), account("3100"), account("3900"),
+    account("2600", { isBank: true }), account("6510"),
   ]);
   const problems = (date: string, ...codes: string[]) =>
     adjustmentProblems(
@@ -54,7 +57,19 @@ describe("adjustmentProblems", () => {
     expect(problem!.message).toContain("2027-10-31");
   });
 
-  it.each(["1200", "2600", "1100", "2100", "2220"])("refuses %s, on its line", (code) => {
+  it.each([
+    "1200", "2600", "1100", "2100", "2220",
+    "2200", "2999", "3000", "3010", "3100", "3900", "2300", "2980",
+  ])("refuses %s, on its line", (code) => {
     expect(problems("2027-10-31", "6510", code)).toEqual([expect.objectContaining({ code: "NOT_ADJUSTABLE", line: 2 })]);
+  });
+
+  it("refuses a line carrying a VAT code, naming the line", () => {
+    const [coded] = adjustmentProblems(
+      { date: toLedgerDate("2027-10-31"), lines: [{ accountId: "2150" }, { accountId: "6510", vatCode: "S20" }] },
+      { yearStart: NOVEMBER, accounts }
+    );
+    expect(coded).toMatchObject({ code: "NOT_ADJUSTABLE", line: 2 });
+    expect(coded!.message).toContain("S20");
   });
 });

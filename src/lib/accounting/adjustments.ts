@@ -1,4 +1,4 @@
-import { SYSTEM_ACCOUNT_CODES } from "./chart";
+import { CODE_RANGES, SYSTEM_ACCOUNT_CODES } from "./chart";
 import { financialYearContaining, isOnOrBeforeLockDate, ledgerDateKey, toLedgerDate } from "./dates";
 import type { JournalProblem } from "./errors";
 import type { AccountRef, JournalLineDraft } from "./journal";
@@ -46,18 +46,31 @@ function accountRefusal(account: AccountRef): string | null {
   if (account.isBank || isBankAccountCode(account.code)) {
     return `${name} is money that moved: an accrual or prepayment moves none`;
   }
+  if (account.code === SYSTEM_ACCOUNT_CODES.VAT) {
+    return `${name} is claimed from bills and invoices: the reversal would claim the VAT and take it back before either exists`;
+  }
   if (account.code === SYSTEM_ACCOUNT_CODES.TRADE_DEBTORS || account.code === SYSTEM_ACCOUNT_CODES.TRADE_CREDITORS) {
     return `${name} is kept by invoices and bills: use an accruals or prepayments account`;
   }
   if (account.code === CORPORATION_TAX_CODE) {
     return `${name} stays owed until it is paid: post it as an ordinary journal`;
   }
+  if (account.code === SYSTEM_ACCOUNT_CODES.SUSPENSE) {
+    return `${name} holds what is not yet classified: an accrual or prepayment would leave it there`;
+  }
+  const code = Number(account.code);
+  if (code >= CODE_RANGES.EQUITY[0] && code <= CODE_RANGES.EQUITY[1]) {
+    return `${name} is capital, not a cost or income: an accrual or prepayment has nothing to reverse`;
+  }
+  if (account.perCompany || account.holdsLoans) {
+    return `${name} is a balance with a connected company: post it as an ordinary journal`;
+  }
   return null;
 }
 
 /** What stops an auto-reversing journal posting, on top of the rules for any journal. */
 export function adjustmentProblems(
-  journal: { date: Date; lines: Pick<JournalLineDraft, "accountId">[] },
+  journal: { date: Date; lines: Pick<JournalLineDraft, "accountId" | "vatCode">[] },
   ctx: { yearStart: YearStart; accounts: ReadonlyMap<string, AccountRef> }
 ): JournalProblem[] {
   const problems: JournalProblem[] = [];
@@ -72,6 +85,13 @@ export function adjustmentProblems(
     const account = ctx.accounts.get(l.accountId);
     const message = account && accountRefusal(account);
     if (message) problems.push({ code: "NOT_ADJUSTABLE", message, line: i + 1 });
+    else if (l.vatCode) {
+      problems.push({
+        code: "NOT_ADJUSTABLE",
+        message: `VAT code ${l.vatCode} would be claimed by this journal and unclaimed by its reversal, before a bill or invoice exists`,
+        line: i + 1,
+      });
+    }
   });
   return problems;
 }
