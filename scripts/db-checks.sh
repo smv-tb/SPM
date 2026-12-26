@@ -63,5 +63,6 @@ svc year-end-service.ts
 sql contact-anonymisation.sql
 svc contact-privacy-service.ts
 svc hermes-reads.ts
+svc notifications-service.ts
 
 [ "$fail" = 0 ] && echo "✔ db checks passed" || { echo "✘ some db checks failed"; exit 1; }

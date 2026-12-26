@@ -530,3 +530,15 @@ year-start settings and removes what it made.
 ```bash
 DATABASE_URL=postgresql://postgres@127.0.0.1:55432/books_test npx tsx prisma/checks/year-end-service.ts
 ```
+
+## Notifications — `notifications-service.ts`
+
+The security-alert queue: a row per channel and per active administrator, six
+senders at once sending each row once, retries and giving up, a deactivated or
+demoted recipient skipped, an expired claim picked up again, the Towncryer
+per-minute cap, the direct-webhook fallback, and pruning. `fetch` is replaced, so nothing is sent. In
+`yarn test:db`; it empties `notification_deliveries` and removes its own users.
+
+```bash
+DATABASE_URL=postgresql://postgres@127.0.0.1:55432/books_test npx tsx prisma/checks/notifications-service.ts
+```

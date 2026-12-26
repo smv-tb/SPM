@@ -1,24 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  alertInBackground, becameAdmin, buildPayload, isNewSignInAddress, notifySecurityEvent, signBody, SIGNATURE_HEADER,
-} from "@/lib/security-alerts";
+
+const enqueue = vi.fn();
+const deliver = vi.fn();
+vi.mock("@/lib/notifications/outbox", async () => {
+  const { webhookConfigured, towncryerConfigured } = await import("@/lib/notifications/channels");
+  return {
+    anyChannelConfigured: () => webhookConfigured() || towncryerConfigured(),
+    enqueueAlert: (p: unknown) => enqueue(p),
+    deliverDue: () => deliver(),
+  };
+});
+
+import { alertInBackground, becameAdmin, buildPayload, isNewSignInAddress, notifySecurityEvent } from "@/lib/security-alerts";
 
 const alert = { event: "mfa.reset", summary: "Two-factor was switched off for a@example.com", target: "a@example.com" } as const;
 
 describe("buildPayload", () => {
   it("adds source, severity and time, and keeps what the caller gave", () => {
     const p = buildPayload(alert, new Date("2026-10-02T09:00:00Z"));
+    expect(p.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(p).toMatchObject({ source: "smartvie-pm", severity: "critical", occurredAt: "2026-10-02T09:00:00.000Z", target: "a@example.com" });
-  });
-});
-
-describe("signBody", () => {
-  it("is a stable HMAC that changes with the body and the secret", () => {
-    const sig = signBody("{}", "s1");
-    expect(sig).toMatch(/^sha256=[0-9a-f]{64}$/);
-    expect(signBody("{}", "s1")).toBe(sig);
-    expect(signBody("{ }", "s1")).not.toBe(sig);
-    expect(signBody("{}", "s2")).not.toBe(sig);
   });
 });
 
@@ -28,46 +29,61 @@ describe("notifySecurityEvent", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
+    enqueue.mockReset().mockResolvedValue(1);
+    deliver.mockReset().mockResolvedValue(undefined);
     fetchMock.mockReset().mockResolvedValue({ ok: true, status: 200 });
     delete process.env.SECURITY_ALERT_WEBHOOK_URL;
     delete process.env.SECURITY_ALERT_WEBHOOK_SECRET;
+    delete process.env.TOWNCRYER_API_KEY;
+    delete process.env.TOWNCRYER_ORG_ID;
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete process.env.SECURITY_ALERT_WEBHOOK_URL;
+  });
 
-  it("sends nothing, and says so, when no webhook is configured", async () => {
+  it("queues nothing, and says so, when no channel is configured", async () => {
     await notifySecurityEvent(alert);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalled();
   });
 
-  it("posts the payload, signed when a secret is set", async () => {
+  it("says so, and still drains the queue, when the queue wrote no row", async () => {
     process.env.SECURITY_ALERT_WEBHOOK_URL = "http://n8n.local/webhook/x";
-    process.env.SECURITY_ALERT_WEBHOOK_SECRET = "shh";
-    await notifySecurityEvent(alert);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("http://n8n.local/webhook/x");
-    expect(init.headers[SIGNATURE_HEADER]).toBe(signBody(init.body, "shh"));
-    expect(JSON.parse(init.body).event).toBe("mfa.reset");
+    enqueue.mockResolvedValueOnce(0);
+    await expect(notifySecurityEvent(alert)).resolves.toBeUndefined();
+    expect(console.warn).toHaveBeenCalled();
+    expect(deliver).toHaveBeenCalled();
   });
 
-  it("leaves the signature off when there is no secret", async () => {
+  it("queues the alert before trying to send it", async () => {
     process.env.SECURITY_ALERT_WEBHOOK_URL = "http://n8n.local/webhook/x";
     await notifySecurityEvent(alert);
-    expect(fetchMock.mock.calls[0][1].headers[SIGNATURE_HEADER]).toBeUndefined();
+    expect(enqueue.mock.calls[0][0]).toMatchObject({ event: "mfa.reset", severity: "critical" });
+    expect(enqueue.mock.invocationCallOrder[0]).toBeLessThan(deliver.mock.invocationCallOrder[0]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("never throws when the webhook is down or refuses", async () => {
+  it("goes straight to the webhook when the queue cannot be written", async () => {
     process.env.SECURITY_ALERT_WEBHOOK_URL = "http://n8n.local/webhook/x";
+    enqueue.mockRejectedValueOnce(new Error("database is down"));
+    await notifySecurityEvent(alert);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).event).toBe("mfa.reset");
+  });
+
+  it("never throws, whatever is down", async () => {
+    process.env.SECURITY_ALERT_WEBHOOK_URL = "http://n8n.local/webhook/x";
+    deliver.mockRejectedValueOnce(new Error("lost the database"));
+    await expect(notifySecurityEvent(alert)).resolves.toBeUndefined();
+    enqueue.mockRejectedValueOnce(new Error("database is down"));
     fetchMock.mockRejectedValueOnce(new Error("ECONNREFUSED"));
     await expect(notifySecurityEvent(alert)).resolves.toBeUndefined();
-    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 });
-    await expect(notifySecurityEvent(alert)).resolves.toBeUndefined();
-    expect(console.error).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenCalledTimes(3);
   });
 
   it("alertInBackground returns at once", () => {
     process.env.SECURITY_ALERT_WEBHOOK_URL = "http://n8n.local/webhook/x";
-    fetchMock.mockReturnValue(new Promise(() => {}));
+    enqueue.mockReturnValue(new Promise(() => {}));
     expect(alertInBackground(alert)).toBeUndefined();
   });
 });

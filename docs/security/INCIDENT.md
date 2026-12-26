@@ -89,6 +89,7 @@ read-only backup role (`BACKUP_DATABASE_URL`, in `/opt/smartvie-backups/backup.c
 ### Other
 
 - `SECURITY_ALERT_WEBHOOK_SECRET`: change it here and in the receiver (n8n) together.
+- `TOWNCRYER_API_KEY`: revoke it in Towncryer, create a new one, update `.env` and redeploy. Alerts queued meanwhile are retried for about a day.
 - Backup key: see [BACKUPS.md](BACKUPS.md). Old backups still need the old private key.
 - SSH keys: remove the old public key from `~/.ssh/authorized_keys` on the server.
 

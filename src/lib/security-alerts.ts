@@ -1,5 +1,7 @@
 import { logError, logWarn } from "@/lib/log";
-import { createHmac } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { sendWebhook, webhookConfigured } from "@/lib/notifications/channels";
+import { anyChannelConfigured, deliverDue, enqueueAlert } from "@/lib/notifications/outbox";
 import type { Prisma } from "@prisma/client";
 import type { AuditActor } from "@/lib/audit";
 
@@ -9,16 +11,14 @@ import type { AuditActor } from "@/lib/audit";
  * admin, a second factor switched off, a closed period re-opened, bank details
  * changed, an account locked by guessing, an admin signing in from somewhere new.
  *
- * Delivery is one signed JSON POST to `SECURITY_ALERT_WEBHOOK_URL` (an n8n
- * webhook that fans out to email, chat, whatever). The URL is operator
- * configuration from the environment, not user input, so it may be a private
- * address (n8n usually is) and is deliberately not run through the SSRF guard.
+ * An alert is queued in the database and sent on every configured channel, with
+ * retries: a signed webhook and/or Towncryer (src/lib/notifications/).
  *
  * Rules that must hold:
  * - **Call it after the change has committed**, never inside the transaction: an
  *   alert for something that rolled back is a false alarm.
- * - **It never throws and never waits long.** A dead webhook must not break
- *   sign-in or block a save; it is fire-and-forget with a short timeout.
+ * - **It never throws and never waits long.** A dead channel must not break
+ *   sign-in or block a save; the queue does the waiting.
  * - **No secrets in the payload** — no passwords, hashes, codes or tokens.
  */
 export type SecurityEvent =
@@ -58,10 +58,9 @@ const SEVERITY: Record<SecurityEvent, Severity> = {
   "hermes.user_changed": "warning",
 };
 
-export const SIGNATURE_HEADER = "x-smartvie-signature";
-const TIMEOUT_MS = 5000;
-
 export interface AlertPayload extends SecurityAlert {
+  /** The same on every channel and every retry, so a receiver can drop repeats. */
+  id: string;
   source: "smartvie-pm";
   severity: Severity;
   occurredAt: string;
@@ -69,6 +68,7 @@ export interface AlertPayload extends SecurityAlert {
 
 export function buildPayload(alert: SecurityAlert, now = new Date()): AlertPayload {
   return {
+    id: randomUUID(),
     source: "smartvie-pm",
     severity: SEVERITY[alert.event],
     occurredAt: now.toISOString(),
@@ -76,30 +76,31 @@ export function buildPayload(alert: SecurityAlert, now = new Date()): AlertPaylo
   };
 }
 
-/** `sha256=<hex>` over the exact body bytes, so the receiver can verify it came from us. */
-export function signBody(body: string, secret: string): string {
-  return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
-}
-
-/** Sends the alert and resolves either way; failures are logged, never thrown. */
+/** Queues the alert and makes the first attempt. Resolves either way; failures are logged, never thrown. */
 export async function notifySecurityEvent(alert: SecurityAlert): Promise<void> {
-  const url = process.env.SECURITY_ALERT_WEBHOOK_URL?.trim();
   const payload = buildPayload(alert);
-  if (!url) {
+  if (!anyChannelConfigured()) {
     // Not configured is a legitimate state (development); leave a trace so it isn't silent.
-    logWarn("security-alert", `${payload.event}: ${payload.summary} (no SECURITY_ALERT_WEBHOOK_URL set)`);
+    logWarn("security-alert", `${payload.event}: ${payload.summary} (no alert channel is set up)`);
     return;
   }
+  let queued = 0;
   try {
-    const body = JSON.stringify(payload);
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    const secret = process.env.SECURITY_ALERT_WEBHOOK_SECRET?.trim();
-    if (secret) headers[SIGNATURE_HEADER] = signBody(body, secret);
-    const res = await fetch(url, { method: "POST", headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!res.ok) logError("security-alert", `webhook answered ${res.status} for ${payload.event}`);
+    queued = await enqueueAlert(payload);
   } catch (error) {
-    logError("security-alert", `could not deliver ${payload.event}`, error);
+    logError("security-alert", `could not queue ${payload.event}`, error);
+    // The queue is a convenience, not a reason to stay quiet: try once without it.
+    if (webhookConfigured()) {
+      await sendWebhook(payload).catch((e) => logError("security-alert", `could not deliver ${payload.event}`, e));
+    }
+    return;
   }
+  if (queued === 0) {
+    // Towncryer alone with no active admin queues nothing; the alert must not vanish silently.
+    logWarn("security-alert", `${payload.event}: ${payload.summary} (no delivery row was queued)`);
+  }
+  // Anything that goes wrong from here is still queued, for the timer to pick up.
+  await deliverDue().catch((error) => logError("security-alert", `${payload.event} is queued but not yet sent`, error));
 }
 
 /** Same, without making the caller wait. Use this from request paths. */

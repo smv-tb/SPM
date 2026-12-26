@@ -50,6 +50,9 @@ services:
       # Security alerts (S5.2): a signed JSON POST per event, e.g. to an n8n webhook.
       SECURITY_ALERT_WEBHOOK_URL: ${SECURITY_ALERT_WEBHOOK_URL:-}
       SECURITY_ALERT_WEBHOOK_SECRET: ${SECURITY_ALERT_WEBHOOK_SECRET:-}
+      # Second alert channel (towncryer.io); needs both. Server-side only.
+      TOWNCRYER_API_KEY: ${TOWNCRYER_API_KEY:-}
+      TOWNCRYER_ORG_ID: ${TOWNCRYER_ORG_ID:-}
     depends_on:
       db:
         condition: service_healthy

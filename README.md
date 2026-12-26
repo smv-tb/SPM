@@ -91,7 +91,7 @@ Set at least these in `.env`:
 | `DATA_ENCRYPTION_KEYS` | Field-encryption keys as `id:base64key`; the first is current. Generate with `openssl rand -base64 32`. **Back these up** — encrypted values cannot be read without them |
 | `HERMES_API_TOKEN` | Bearer token for the AI-agent endpoint (only if you use it) |
 
-Optional settings include `MFA_REQUIRED_ROLES` (which roles must use two-factor; Admin and PM by default), `TRUSTED_PROXY_IPS` (the reverse proxy whose forwarded client address is believed) and `SECURITY_ALERT_WEBHOOK_URL` (where security alerts are sent). `.env.example` lists them with comments.
+Optional settings include `MFA_REQUIRED_ROLES` (which roles must use two-factor; Admin and PM by default), `TRUSTED_PROXY_IPS` (the reverse proxy whose forwarded client address is believed) and where security alerts are sent: `SECURITY_ALERT_WEBHOOK_URL` (a signed webhook), `TOWNCRYER_API_KEY` with `TOWNCRYER_ORG_ID` ([Towncryer](https://towncryer.io)), or both. `.env.example` lists them with comments.
 
 For local development only, set `MFA_REQUIRED_ROLES=none` so you can sign in before enrolling an authenticator.
 

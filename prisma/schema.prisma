@@ -1400,6 +1400,7 @@ model User {
   taskAssignments         TaskAssignment[]
   resources               Resource[]
   createdProjects         Project[]                @relation("ProjectCreator")
+  notificationDeliveries  NotificationDelivery[]
   livingLabCosts          LivingLabCost[]
   cashTransactions        CashTransaction[]        @relation("CashTransactionCreator")
   journalsCreated         JournalEntry[]           @relation("JournalCreator")
@@ -2195,4 +2196,45 @@ model RdCostTag {
 
   @@index([rdProjectId])
   @@map("rd_cost_tags")
+}
+
+enum NotificationChannel {
+  WEBHOOK
+  TOWNCRYER
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  /// Every attempt failed; kept until it is pruned.
+  FAILED
+  /// The recipient was deactivated before it went out.
+  SKIPPED
+}
+
+/// One notification waiting to go out, or gone, on one channel (and to one
+/// person, where the channel addresses people). Written and read only by
+/// src/lib/notifications/outbox.ts; finished rows are pruned after 30 days.
+model NotificationDelivery {
+  id            String              @id @default(uuid())
+  /// Shared by every delivery of the same alert, and sent with it, so a
+  /// receiver can tell a retry from a second alert.
+  alertId       String
+  channel       NotificationChannel
+  recipientId   String?
+  payload       Json
+  status        NotificationStatus  @default(PENDING)
+  attempts      Int                 @default(0)
+  /// When it may next be tried. Pushed forward when a sender claims the row,
+  /// so a sender that dies mid-send only delays it.
+  nextAttemptAt DateTime            @default(now())
+  lastError     String?
+  createdAt     DateTime            @default(now())
+  sentAt        DateTime?
+
+  recipient User? @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([recipientId])
+  @@map("notification_deliveries")
 }
