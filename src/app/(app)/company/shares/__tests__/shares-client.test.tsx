@@ -115,7 +115,7 @@ describe("equity model tab", () => {
   const scenario: EquityModel[number] = {
     id: "s1", name: "Pre-round A", baseShares: 1_000_000, note: null,
     rows: [
-      { id: "r1", scenarioId: "s1", holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder" },
+      { id: "r1", scenarioId: "s1", holder: "Founder Example", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder" },
       { id: "r2", scenarioId: "s1", holder: "Founding team", instrument: "Ordinary shares", status: "PLACEHOLDER", shares: 50_000, note: "5% placeholder" },
     ],
   };
@@ -135,7 +135,7 @@ describe("equity model tab", () => {
   it("shows each row's holder, status and percent of the model base", () => {
     render(<SharesClient {...props} model={[scenario]} />);
     fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
-    expect(screen.getByText("Ibraheem Hamza")).toBeInTheDocument();
+    expect(screen.getByText("Founder Example")).toBeInTheDocument();
     expect(screen.getByText("Issued")).toBeInTheDocument();
     expect(screen.getByText("81.00%")).toBeInTheDocument();
   });
@@ -206,7 +206,7 @@ describe("equity model tab", () => {
     const balanced: EquityModel[number] = {
       id: "s2", name: "Fully allocated", baseShares: 1_000_000, note: null,
       rows: [
-        { id: "b1", scenarioId: "s2", holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: null },
+        { id: "b1", scenarioId: "s2", holder: "Founder Example", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: null },
         { id: "b2", scenarioId: "s2", holder: "Founding team", instrument: "Ordinary shares", status: "RESERVED", shares: 190_000, note: null },
       ],
     };
@@ -237,7 +237,7 @@ describe("equity model tab", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/company/equity-rows/r1");
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(body).toEqual({
-      holder: "Ibraheem Hamza", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder",
+      holder: "Founder Example", instrument: "Ordinary shares", status: "ISSUED", shares: 810_000, note: "Founder",
     });
     expect(body).not.toHaveProperty("scenarioId");
   });
@@ -247,7 +247,7 @@ describe("equity model tab", () => {
     render(<SharesClient {...props} model={[scenario]} />);
     fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]);
-    await waitFor(() => expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ message: "Delete the row for Ibraheem Hamza?" })));
+    await waitFor(() => expect(confirmDialog).toHaveBeenCalledWith(expect.objectContaining({ message: "Delete the row for Founder Example?" })));
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
