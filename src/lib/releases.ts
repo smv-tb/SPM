@@ -14,6 +14,15 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.6.0",
+    date: "2026-12-26",
+    highlights: [
+      "Accruals and prepayments: Accounting → Journals has a new option, \"Accrual or prepayment: reverse it on the first day of the next year\". Posting a journal with it dated the last day of a financial year also posts its reversal on the first day of the next, in one step, so a cost or income lands in the right year without touching the bank. The Year end page links straight to the form at that date. A correction is another accrual or prepayment journal for the difference. Bank and card accounts, debtors, creditors, corporation tax, VAT (2200), suspense, equity and connected-company accounts are refused, and no line may carry a VAT code, because the reversal would claim VAT before a bill or invoice exists. The database refuses a posted accrual or prepayment whose reversal on the next day is missing.",
+      "Security alerts: the server can now tell administrators about security events as they happen, including a new administrator, a second factor switched off, company or bank details changed, a locked period re-opened, a Hermes token issued or revoked, an account locked after repeated failed sign-ins, an administrator signing in from a new address, and Hermes changing a user. Point SECURITY_ALERT_WEBHOOK_URL at a webhook (each alert is signed with X-Smartvie-Signature when a secret is set) and/or set TOWNCRYER_API_KEY and TOWNCRYER_ORG_ID to send them through Towncryer. Alerts are queued in the database and sent after the change has committed, a failed delivery is retried for about a day, and finished entries are cleared after 30 days. Towncryer gets only a fixed sentence per event, the event code, severity, time and the app's hostname, never the summary, person or address, and at most 20 messages a minute. With neither channel set, alerts go to the server log only.",
+      "Backups: the backup installer now schedules a nightly backup by default (keeping 7 daily and 4 weekly copies). Passing --schedule monthly keeps the monthly arrangement, and switching between the two changes retention only where it was the other schedule's default and takes one backup straight away so the morning freshness check does not raise a false alarm.",
+    ],
+  },
+  {
     version: "0.5.0",
     date: "2026-12-26",
     highlights: [
