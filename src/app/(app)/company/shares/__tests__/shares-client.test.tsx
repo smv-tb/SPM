@@ -166,6 +166,13 @@ describe("equity model tab", () => {
     expect(withModel([scenario])).toBe(withModel([]));
   });
 
+  it("starts a new row as a placeholder, never as issued", () => {
+    render(<SharesClient {...props} model={[scenario]} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
+    fireEvent.click(screen.getByRole("button", { name: /Add row/ }));
+    expect(screen.getByLabelText("Status")).toHaveValue("PLACEHOLDER");
+  });
+
   it("names a blank row field instead of sending it", () => {
     render(<SharesClient {...props} model={[scenario]} />);
     fireEvent.click(screen.getByRole("tab", { name: "Equity model" }));
