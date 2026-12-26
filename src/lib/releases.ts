@@ -14,6 +14,14 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "0.5.0",
+    date: "2026-12-26",
+    highlights: [
+      "Equity model: the Shares page has a new Equity model tab for planning who should hold what, kept apart from the statutory share register. A model holds any number of scenarios (for example today, before an investment round and after it), each with the number of shares it divides up and a row for every holder or purpose. Each row says whether the shares are issued, promised, offered, reserved, a placeholder or planned, and the page works out each percentage and warns when a scenario holds more than its base. Nothing in the equity model creates or changes a statutory share: the register, its history and the ledger are untouched, and only a board resolution, an allotment and a register entry can make a share exist.",
+      "Hermes can now read the share register: the register with a statement of capital at any date, share classes, holders and share events. These are read-only, and holders' addresses are left out.",
+    ],
+  },
+  {
     version: "0.4.1",
     date: "2026-12-24",
     highlights: [
