@@ -16,8 +16,9 @@
 #   * /etc/logrotate.d/smartvie-backup
 # Nothing else on the server — including other applications' cron jobs — is touched.
 #
-# It does NOT take a backup; run `smartvie_backup.py run` once afterwards to prove it works.
-# The PRIVATE key must never be on the server: this script refuses to install one.
+# It takes one backup when the schedule changes (the freshness check would otherwise see only
+# the old schedule's dump); on a fresh install, run `smartvie_backup.py run` once afterwards to
+# prove it works. The PRIVATE key must never be on the server: this script refuses to install one.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -124,6 +125,24 @@ CONF
   echo "  wrote backup.conf"
 fi
 
+# >>> schedule-change
+# The schedule a cron.d file was written for, read back from its comment line.
+installed_schedule() {
+  { sed -n 's/^# Smartvie PM: encrypted database backup (\(.*\))\..*$/\1/p' "${1:-/etc/cron.d/smartvie-backup}" 2>/dev/null || true; } | head -1
+}
+
+# The 08:15 check allows 26 hours. After a change of schedule it would see only the
+# old schedule's last dump (a monthly one can be weeks old) and raise a false alarm,
+# so take one backup now. A fresh install or an unchanged schedule takes none.
+take_backup_after_schedule_change() {
+  [ -n "${1:-}" ] && [ "$1" != "$SCHEDULE" ] || return 0
+  echo "  schedule changed from $1 to $SCHEDULE: taking one backup now"
+  /usr/bin/python3 "$DIR/bin/smartvie_backup.py" run
+}
+# <<< schedule-change
+
+old_schedule="$(installed_schedule)"
+
 # A new file in cron.d: root's own crontab (which runs other applications' jobs) is not touched.
 cat > /etc/cron.d/smartvie-backup <<CRON
 # Smartvie PM: encrypted database backup ($SCHEDULE). Installed by deploy/backup/install.sh.
@@ -155,8 +174,10 @@ cat > /etc/logrotate.d/smartvie-backup <<'LR'
 LR
 touch /var/log/smartvie-backup.log; chmod 640 /var/log/smartvie-backup.log
 echo "  cron ($SCHEDULE):"; grep -E '^[0-9*]' /etc/cron.d/smartvie-backup | sed 's/ >> .*//; s#/usr/bin/python3 /opt/smartvie-backups/bin/smartvie_backup.py#smartvie_backup.py#; s/^/    /'
+
+take_backup_after_schedule_change "$old_schedule"
 REMOTE
 } | "${SSH[@]}" bash -s
 
-echo "✔ Installed. Next: take the first backup and prove it restores:"
+echo "✔ Installed. Next: prove the backup restores:"
 echo "    ssh $SSH_USER@$SSH_HOST /usr/bin/python3 $REMOTE_BACKUP_DIR/bin/smartvie_backup.py run"

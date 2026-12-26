@@ -258,6 +258,61 @@ class ConfigLoading(unittest.TestCase):
     def test_a_config_with_no_retention_lines_does_not_stop_the_install(self):
         self.assertEqual(self.switch_schedule("nightly", "BACKUP_DIR=/x\n"), "BACKUP_DIR=/x\n")
 
+    def test_hand_set_retention_is_left_byte_for_byte(self):
+        # The other schedule's defaults, but not both of them: hand-set, so untouched.
+        mixed = "BACKUP_AGE_RECIPIENT=k\nBACKUP_KEEP_DAILY=2\nBACKUP_KEEP_WEEKLY=4\nBACKUP_KEEP_MONTHLY=12\n"
+        # A commented default and a quoted value are hand-set too, quotes and all.
+        commented = "# BACKUP_KEEP_DAILY=2\nBACKUP_KEEP_WEEKLY=0\n"
+        quoted = 'BACKUP_KEEP_DAILY="2"\nBACKUP_KEEP_WEEKLY=0\n'
+        for conf in (mixed, commented, quoted):
+            for schedule in ("nightly", "monthly"):
+                self.assertEqual(self.switch_schedule(schedule, conf), conf, (schedule, conf))
+
+    def schedule_helpers(self) -> str:
+        """The marked block in deploy/backup/install.sh that decides whether to take a backup."""
+        import re
+        script = (Path(__file__).parent / "install.sh").read_text()
+        found = re.search(r"^# >>> schedule-change\n(.*?)^# <<< schedule-change$", script, re.S | re.M)
+        self.assertIsNotNone(found, "install.sh marks its schedule-change helpers")
+        return found.group(1)
+
+    def test_the_installed_schedule_is_read_from_the_cron_file(self):
+        import subprocess
+        cron = self.tmp / "cron"
+        cron.write_text("# Smartvie PM: encrypted database backup (monthly). Installed by install.sh.\n")
+        run = subprocess.run(["bash", "-c", self.schedule_helpers() + '\ninstalled_schedule "$1"', "_", str(cron)],
+                             capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout.strip()), (0, "monthly"), run.stderr)
+        cron.write_text("no comment here\n")
+        run = subprocess.run(["bash", "-c", self.schedule_helpers() + '\ninstalled_schedule "$1"', "_", str(cron)],
+                             capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout.strip()), (0, ""), run.stderr)
+
+    def test_a_schedule_change_takes_a_backup_but_an_unchanged_one_does_not(self):
+        import subprocess
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "smartvie_backup.py").write_text(
+            "import os, pathlib, sys\n"
+            "pathlib.Path(os.environ['STUB_OUT']).write_text(' '.join(sys.argv[1:]))\n")
+        out = self.tmp / "ran"
+
+        def run(previous: str):
+            out.unlink(missing_ok=True)
+            done = subprocess.run(
+                ["bash", "-c", self.schedule_helpers()
+                 + '\nSCHEDULE=nightly\ntake_backup_after_schedule_change "$1"', "_", previous],
+                env={**os.environ, "DIR": str(self.tmp), "STUB_OUT": str(out)},
+                capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return (out.read_text() if out.exists() else None, done.stdout)
+
+        backup, output = run("monthly")
+        self.assertEqual(backup, "run")
+        self.assertIn("schedule changed from monthly to nightly", output)
+        self.assertIsNone(run("nightly")[0])
+        self.assertIsNone(run("")[0])
+
     def test_kv_parser_handles_quotes_comments_and_blank_lines(self):
         p = self.tmp / "x"
         p.write_text("# c\n\nA=1\nB='two words'\nexport C=\"3\"\nnoequals\n")

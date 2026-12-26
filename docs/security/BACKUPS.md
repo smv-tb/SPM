@@ -73,7 +73,9 @@ that up to a month can be lost. Re-running `install.sh` with either schedule
 switches the cron job, and moves `BACKUP_KEEP_DAILY` / `BACKUP_KEEP_WEEKLY`
 between the two schedules' defaults (nightly 7/4, monthly 2/0) only if
 `backup.conf` still holds the other schedule's defaults. Values you set by hand
-are left alone.
+are left alone. A schedule change also **takes one backup at the end of the
+install**, so the 08:15 freshness check has a new copy to look at instead of
+alerting on the old schedule's weeks-old one.
 
 ## Monthly: prove it restores
 
@@ -129,8 +131,8 @@ must pass.**
 
 Safe to re-run; in an existing `backup.conf` it changes at most the two retention
 values (see *Schedule*), and it never touches other
-applications' cron jobs. It verifies the cron file it writes (cron silently ignores
-a malformed one). Tests: `yarn test:backup`.
+applications' cron jobs. A change of schedule also takes one backup at the end. It verifies the
+cron file it writes (cron silently ignores a malformed one). Tests: `yarn test:backup`.
 
 ## Not covered
 
